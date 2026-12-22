@@ -1,0 +1,279 @@
+"""Scraper iklan kendaraan Tokopedia (marketplace kedua; alur umum di scraper_core)."""
+
+import os
+import random
+import re
+import time
+from pathlib import Path
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
+
+from scraper_core import (
+    CSV_COLUMNS,
+    DETAIL_FIELDS,
+    BaseScraper,
+    clean_price,
+    dismiss_notification_popup,
+    env_int,
+    env_optional_int,
+    extract_year,
+    extract_phones,
+    load_env_file,
+    parse_args,
+)
+
+load_env_file()
+
+TOKOPEDIA_SEARCH_KEYWORDS = [
+    keyword.strip()
+    for keyword in os.environ.get("TOKOPEDIA_SEARCH_KEYWORDS", "").split(",")
+    if keyword.strip()
+]
+TOKOPEDIA_LOCATION = os.environ.get("TOKOPEDIA_LOCATION", "Surabaya").strip()
+TOKOPEDIA_OUTPUT_CSV = os.environ.get("TOKOPEDIA_OUTPUT_CSV", "sample_tokopedia.csv")
+TOKOPEDIA_MAX_SCROLLS = env_int("TOKOPEDIA_MAX_SCROLLS", 3)
+TOKOPEDIA_MAX_DETAIL_ITEMS = env_optional_int("TOKOPEDIA_MAX_DETAIL_ITEMS", 10)
+
+SEARCH_BASE = "https://www.tokopedia.com/search?st=product&q="
+
+PRODUCT_HREFS_JS = r"""() => [...document.querySelectorAll('a[href]')]
+  .map(a => a.getAttribute('href') || '')
+  .filter(h => h.startsWith('https://www.tokopedia.com/') && h.split('/').length >= 5
+    && !h.includes('/search') && !h.includes('/help') && !h.includes('/about')
+    && !h.includes('seller.tokopedia') && !h.includes('tokopedia.com/mobile-apps'))"""
+
+META_LINE_RE = re.compile(r"(hemat\b|bisa cod|bonus|terjual|gratis ongkir|cashback|diskon)", re.I)
+
+
+def build_search_urls(keywords: list[str]) -> list[str]:
+    return [f"{SEARCH_BASE}{quote_plus(k)}" for k in keywords]
+
+
+def _is_meta_line(line: str) -> bool:
+    return (
+        bool(re.fullmatch(r"\d+%", line))
+        or bool(re.fullmatch(r"\d+(\.\d+)?", line))
+        or bool(re.match(r"^Rp\s*[\d.]+", line))
+        or bool(META_LINE_RE.search(line))
+    )
+
+
+class TokopediaScraper(BaseScraper):
+    name = "Tokopedia"
+    start_url = "https://www.tokopedia.com/"
+    profile_dir = str(Path(__file__).parent / "tokopedia_profile")
+    email = ""
+    password = ""
+
+    urls = build_search_urls(TOKOPEDIA_SEARCH_KEYWORDS)
+    location = TOKOPEDIA_LOCATION
+    output_csv = TOKOPEDIA_OUTPUT_CSV
+    csv_columns = CSV_COLUMNS
+    detail_fields = DETAIL_FIELDS
+
+    max_scrolls = TOKOPEDIA_MAX_SCROLLS
+    scroll_delay = (2, 3)
+    page_delay = (3, 5)
+    retry_wait = (15, 30)
+    detail_delay = (2, 4)
+    max_detail_items = TOKOPEDIA_MAX_DETAIL_ITEMS
+    fcity = ""
+
+    def parse_listing_item(self, item) -> dict:
+        href = item.get_attribute("href") or ""
+        full_url = href if href.startswith("http") else f"https://www.tokopedia.com{href}"
+        url = full_url.split("?", 1)[0].split("#", 1)[0]
+        lines = [line.strip() for line in item.inner_text().splitlines() if line.strip()]
+
+        price = None
+        title = ""
+        for line in lines:
+            if re.match(r"^Rp\s*[\d.]+", line):
+                if price is None:
+                    price = clean_price(line)
+                continue
+            if not title and not _is_meta_line(line):
+                title = line
+
+        tail = [line for line in lines if not _is_meta_line(line)]
+        location = tail[-1] if len(tail) >= 2 else ""
+        seller_name = tail[-2] if len(tail) >= 3 else ""
+
+        img = item.locator("img").first
+        image_url = img.get_attribute("src") if img.count() > 0 else ""
+
+        return {
+            "source": "Tokopedia",
+            "title": title,
+            "price": price,
+            "year": extract_year(lines, title),
+            "location": location,
+            "posted_at": "",
+            "url": url,
+            "image_url": image_url or "",
+            "seller_name": seller_name,
+        }
+
+    def extract_detail(self, page) -> dict:
+        try:
+            page.evaluate("() => { const b = document.querySelector(\"[data-testid='btnPDPSeeMore']\"); if (b) b.click(); }")
+            time.sleep(0.6)
+        except Exception:
+            pass
+        data = page.evaluate(r"""() => {
+          const txt = (sel) => { const e = document.querySelector(sel); return e ? (e.innerText || '').trim() : ''; };
+          const info = txt("[data-testid='lblPDPInfoProduk']");
+          const kv = {};
+          for (const line of info.split('\n')) {
+            const i = line.indexOf(':');
+            if (i > 0) kv[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+          }
+          const cats = [...document.querySelectorAll("nav a[href*='tokopedia.com/p/']")]
+            .map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+          const path = location.pathname.split('/').filter(Boolean);
+          return {
+            product_name: txt("[data-testid='lblPDPDetailProductName']"),
+            description: txt("[data-testid='lblPDPDescriptionProduk']"),
+            category: kv['kategori'] || cats[cats.length - 1] || '',
+            condition: kv['kondisi'] || '',
+            seller_name: txt("[data-testid='llbPDPFooterShopName']"),
+            seller_id: path[0] || '',
+          };
+        }""")
+        seller_name = data.get("seller_name", "")
+        if not seller_name:
+            # fallback dari judul tab: "Jual ... - Kota X - Nama Toko | Tokopedia"
+            head = page.title().split("|")[0].strip()
+            parts = [p.strip() for p in head.split(" - ") if p.strip()]
+            if len(parts) >= 2:
+                seller_name = parts[-1]
+        seller_id = data.get("seller_id", "")
+        description = re.sub(r"^Deskripsi Produk", "", data.get("description", "")).strip()
+        seller_phone = extract_phones(description, data.get("product_name", ""))
+        return {
+            "description": description,
+            "category_id": data.get("category", ""),
+            "brand": "",
+            "model": "",
+            "transmission": "",
+            "mileage": "",
+            "body_type": "",
+            "engine_capacity": "",
+            "documents": "",
+            "ownership_status": data.get("condition", ""),
+            "seller_type": "",
+            "seller_id": seller_id,
+            "seller_name": seller_name,
+            "seller_profile_url": f"https://www.tokopedia.com/{seller_id}" if seller_id else "",
+            "seller_phone": seller_phone,
+            "seller_email": "",
+            "seller_verified": "",
+            "seller_bio": "",
+            "seller_about": "",
+            "seller_address": "",
+        }
+
+    def _with_fcity(self, url: str) -> str:
+        if not self.fcity:
+            return url
+        parts = urlsplit(url)
+        query = dict(parse_qsl(parts.query))
+        query["fcity"] = self.fcity
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+    def _apply_location_filter(self, page) -> None:
+        """Pakai filter 'Lokasi' resmi Tokopedia; URL hasilnya memuat fcity (id kota)."""
+        try:
+            opened = page.evaluate(r"""() => {
+              const link = document.querySelector("[data-testid='lnkSRPSeeAllLocFilter']");
+              if (!link) return false;
+              link.click();
+              return true;
+            }""")
+        except Exception:
+            opened = False
+        if not opened:
+            print(f"  Tombol filter lokasi tidak ditemukan; lanjut tanpa filter '{self.location}'")
+            return
+        time.sleep(2)
+        try:
+            selected = page.evaluate(r"""(name) => {
+              const modal = document.querySelector("[data-testid='divFilterLocationModal']");
+              if (!modal) return false;
+              const inp = [...modal.querySelectorAll("input[name='fcity']")]
+                .find(i => (i.value || '').trim().toLowerCase() === name.toLowerCase());
+              if (!inp) return false;
+              inp.click();
+              return true;
+            }""", self.location)
+        except Exception:
+            selected = False
+        if not selected:
+            print(f"  Lokasi '{self.location}' tidak ada di filter resmi Tokopedia; lanjut tanpa filter")
+            try:
+                page.evaluate("() => { const b = document.querySelector(\"[data-testid='imgSRPCloseSeeAllFilter']\"); if (b) b.click(); }")
+            except Exception:
+                pass
+            return
+        time.sleep(1)
+        try:
+            page.evaluate("() => { const b = document.querySelector(\"[data-testid='btnSRPApplySeeAllFilter']\"); if (b) b.click(); }")
+        except Exception as e:
+            print(f"  Gagal klik Terapkan filter lokasi: {e}")
+            return
+        time.sleep(random.uniform(4, 6))
+        fcity = dict(parse_qsl(urlsplit(page.url).query)).get("fcity", "")
+        if fcity:
+            self.fcity = fcity
+            print(f"  Filter lokasi resmi aktif: {self.location} (fcity={fcity})")
+        else:
+            print("  Filter lokasi diterapkan tapi fcity tidak terbaca dari URL")
+
+    def _collect_cards(self, page, rows: list, seen_urls: set) -> int:
+        hrefs = page.evaluate(PRODUCT_HREFS_JS)
+        new_count = 0
+        for href in dict.fromkeys(hrefs):
+            norm = href.split("?", 1)[0].split("#", 1)[0]
+            if norm in seen_urls:
+                continue
+            try:
+                item = page.locator(f'a[href="{href}"]').first
+                row = self.parse_listing_item(item)
+            except Exception as e:
+                print(f"  Lewati item: {e}")
+                continue
+            if not row["title"] or row["url"] in seen_urls:
+                continue
+            seen_urls.add(row["url"])
+            rows.append(row)
+            new_count += 1
+        return new_count
+
+    def scrape_page(self, page, url: str, rows: list, seen_urls: set, random_pages: bool = False) -> None:
+        """Buka search Tokopedia, terapkan filter lokasi resmi, lalu scroll (infinite scroll)."""
+        target = self._with_fcity(url)
+        print(f"  [search] {target}")
+        if not self.open_page(page, target):
+            print("  Halaman tetap terblokir, hentikan URL ini.")
+            return
+        try:
+            dismiss_notification_popup(page)
+            if self.location and not self.fcity:
+                self._apply_location_filter(page)
+            rounds = random.randint(1, self.max_scrolls) if random_pages else self.max_scrolls
+            new_count = self._collect_cards(page, rows, seen_urls)
+            for _ in range(rounds):
+                page.mouse.wheel(0, 3000)
+                time.sleep(random.uniform(*self.scroll_delay))
+                new_count += self._collect_cards(page, rows, seen_urls)
+            print(f"  {new_count} item baru (total {len(rows)})")
+        except Exception as e:
+            print(f"  Gagal memproses URL {target}: {e}")
+
+
+def main() -> None:
+    args = parse_args("Scraper iklan kendaraan Tokopedia")
+    TokopediaScraper().run(random_pages=args.random_pages)
+
+
+if __name__ == "__main__":
+    main()

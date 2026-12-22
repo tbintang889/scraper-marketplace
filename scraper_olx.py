@@ -120,7 +120,8 @@ def launch_chrome_cdp(p):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    profile = tempfile.mkdtemp(prefix="olx_chrome_")
+    profile = str(Path(__file__).parent / "olx_profile")
+    Path(profile).mkdir(exist_ok=True)
     proc = subprocess.Popen(
         [
             chrome,
@@ -163,7 +164,7 @@ def close_chrome_cdp(browser, proc, profile: str) -> None:
             proc.terminate()
         except Exception:
             pass
-    shutil.rmtree(profile, ignore_errors=True)
+    # shutil.rmtree(profile, ignore_errors=True)
 
 
 def clean_price(raw_text: str):

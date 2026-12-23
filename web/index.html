@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Scraper Kendaraan — Dashboard Lokal</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#settings-form">Lewati ke pengaturan</a>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">SK</span> Scraper Kendaraan</div>
+    <span class="local-badge"><span aria-hidden="true">●</span> Dashboard lokal</span>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">OLX + TOKOPEDIA</p>
+      <h1 id="page-title">Pencarian rapi.<br>Hasil siap disimpan.</h1>
+      <p>Atur pencarian, jalankan scraper, lalu unduh hasil CSV yang sudah tersimpan.</p>
+    </section>
+    <div class="workspace">
+      <section class="card settings-card" aria-labelledby="settings-title">
+        <div class="section-heading"><span class="step" aria-hidden="true">01</span><h2 id="settings-title">Pengaturan pencarian</h2></div>
+        <form id="settings-form" novalidate>
+          <fieldset id="settings-fields" disabled>
+            <legend class="sr-only">Pengaturan scraper</legend>
+            <div class="field">
+              <label for="marketplace">Marketplace</label>
+              <select id="marketplace" name="marketplace"><option value="olx">OLX</option><option value="tokopedia">Tokopedia</option></select>
+              <p class="field-error" id="marketplace-error"></p>
+            </div>
+            <div class="field">
+              <label for="keywords">Keyword</label>
+              <input id="keywords" name="keywords" maxlength="2000" aria-describedby="keywords-hint keywords-error" placeholder="Contoh: honda vario 125">
+              <p class="hint" id="keywords-hint">Pisahkan dengan koma. OLX boleh kosong; pencarian kategori tetap dijalankan.</p>
+              <p class="field-error" id="keywords-error"></p>
+            </div>
+            <div class="field">
+              <label for="location">Lokasi</label>
+              <input id="location" name="location" maxlength="2000" required aria-describedby="location-hint location-error">
+              <p class="hint" id="location-hint">Slug OLX, contoh: surabaya-kota_g4000216.</p>
+              <p class="field-error" id="location-error"></p>
+            </div>
+            <div class="field" id="category-field">
+              <label for="category">Kategori OLX</label>
+              <input id="category" name="category" maxlength="2000" required aria-describedby="category-hint category-error">
+              <p class="hint" id="category-hint">Slug kategori, contoh: motor-bekas_c200.</p>
+              <p class="field-error" id="category-error"></p>
+            </div>
+            <div class="field-pair">
+              <div class="field">
+                <label for="max_rounds" id="rounds-label">Halaman</label>
+                <input id="max_rounds" name="max_rounds" inputmode="numeric" required aria-describedby="rounds-hint max_rounds-error">
+                <p class="hint" id="rounds-hint">Jumlah halaman, minimal 1.</p>
+                <p class="field-error" id="max_rounds-error"></p>
+              </div>
+              <div class="field">
+                <label for="max_detail_items">Batas detail</label>
+                <input id="max_detail_items" name="max_detail_items" inputmode="numeric" aria-describedby="detail-hint max_detail_items-error" placeholder="Semua">
+                <p class="hint" id="detail-hint">Kosong = semua; 0 = tanpa detail.</p>
+                <p class="field-error" id="max_detail_items-error"></p>
+              </div>
+            </div>
+            <div class="price-heading">Rentang harga <span>opsional</span></div>
+            <div class="field-pair">
+              <div class="field">
+                <label for="min_price">Harga minimum</label>
+                <input id="min_price" name="min_price" inputmode="numeric" aria-describedby="price-hint min_price-error" placeholder="Tanpa batas">
+                <p class="field-error" id="min_price-error"></p>
+              </div>
+              <div class="field">
+                <label for="max_price">Harga maksimum</label>
+                <input id="max_price" name="max_price" inputmode="numeric" aria-describedby="price-hint max_price-error" placeholder="Tanpa batas">
+                <p class="field-error" id="max_price-error"></p>
+              </div>
+            </div>
+            <p class="hint" id="price-hint">Rupiah utuh tanpa titik/koma, contoh 15000000. Kosong berarti tanpa batas.</p>
+            <div class="check-field">
+              <input type="checkbox" id="random_pages" name="random_pages" aria-describedby="random-hint random_pages-error">
+              <label for="random_pages">Acak halaman / jumlah scroll</label>
+            </div>
+            <p class="hint" id="random-hint">OLX: acak urutan halaman. Tokopedia: acak jumlah ronde scroll.</p>
+            <p class="field-error" id="random_pages-error"></p>
+          </fieldset>
+          <p id="form-error" class="field-error" role="alert"></p>
+          <button type="submit" id="start-button" class="button primary" disabled>Mulai scraping <span aria-hidden="true">↗</span></button>
+        </form>
+        <p class="settings-footnote">Pengaturan hanya untuk job ini, tidak mengubah file .env.</p>
+      </section>
+      <div class="output-column">
+        <section class="card status-card" aria-labelledby="status-title">
+          <div class="section-heading"><span class="step" aria-hidden="true">02</span><h2 id="status-title">Status pekerjaan</h2></div>
+          <p id="job-status" role="status" aria-live="polite" aria-atomic="true">Menghubungkan ke server lokal…</p>
+          <p id="job-detail" class="hint">Hasil baru ditampilkan setelah CSV berhasil disimpan dan diperiksa.</p>
+          <button type="button" id="retry-button" class="button secondary" hidden>Coba hubungkan lagi</button>
+        </section>
+        <section class="card results-card" aria-labelledby="results-title">
+          <div class="results-heading">
+            <div><p class="eyebrow">SIMPAN DAHULU, TAMPILKAN KEMUDIAN</p><h2 id="results-title">Hasil pencarian</h2></div>
+            <a id="download-link" class="button secondary" hidden download>Unduh CSV</a>
+          </div>
+          <p id="results-note" class="results-note">Belum ada hasil. Mulai pencarian dari panel pengaturan.</p>
+          <div class="table-wrap" id="table-wrap" tabindex="0" role="region" aria-label="Tabel hasil, geser untuk melihat semua kolom" hidden>
+            <table>
+              <caption class="sr-only">Hasil scraping yang sudah tersimpan, 50 baris per halaman</caption>
+              <thead><tr><th scope="col">Judul</th><th scope="col">Harga</th><th scope="col">Tahun</th><th scope="col">Lokasi</th><th scope="col">Penjual</th><th scope="col">Nomor HP</th><th scope="col">Listing</th></tr></thead>
+              <tbody id="results-body"></tbody>
+            </table>
+          </div>
+          <nav class="pagination" aria-label="Halaman hasil" id="pagination" hidden>
+            <span id="page-info"></span>
+            <div><button type="button" class="button secondary" id="previous-button" disabled>Sebelumnya</button><button type="button" class="button secondary" id="next-button" disabled>Berikutnya</button></div>
+          </nav>
+        </section>
+        <aside class="notice" aria-label="Batas penggunaan">
+          <h2>Perlu diketahui</h2>
+          <ul>
+            <li>Satu job pada satu waktu. Jangan jalankan CLI atau aplikasi lain dengan profil marketplace yang sama.</li>
+            <li>Filter harga bersifat lokal; halaman/scroll membatasi cakupan. Harga listing bisa berupa DP/cicilan, bukan harga tunai.</li>
+            <li>Biarkan terminal tetap terbuka. Menutup tab tidak menghentikan scraper. Refresh memulihkan job selama server masih hidup.</li>
+            <li>CSV memuat input penjual. Impor nomor HP sebagai teks di Excel dan jangan aktifkan formula dari data yang tidak tepercaya.</li>
+          </ul>
+        </aside>
+      </div>
+    </div>
+    <noscript><p class="notice">Aktifkan JavaScript untuk menjalankan dashboard lokal ini.</p></noscript>
+  </main>
+  <footer>Scraper Kendaraan <span>File hasil tetap tersimpan di folder outputs; histori tidak dipulihkan setelah server dimulai ulang.</span></footer>
+</body>
+</html>

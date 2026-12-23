@@ -18,6 +18,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import pandas as pd
 from playwright.sync_api import sync_playwright
 
+import app_paths
+
 PHONE_RE = re.compile(r"(?:\+62|62|0)8[0-9][0-9\s\-]{7,14}")
 
 # Kandidat nomor HP Indonesia: prefix 0/62/+62 (opsional tanpa 0), pemisah spasi/strip/titik.
@@ -52,7 +54,7 @@ def extract_phones(*texts: str) -> str:
 
 # Skema kolom CSV bersama semua marketplace
 DETAIL_FIELDS = [
-    "description", "category_id", "brand", "model", "transmission", "mileage",
+    "category_id", "brand", "model", "transmission", "mileage",
     "body_type", "engine_capacity", "documents", "ownership_status",
     "seller_type", "seller_id", "seller_name", "seller_profile_url",
     "seller_phone", "seller_email", "seller_verified", "seller_bio",
@@ -66,7 +68,7 @@ CSV_COLUMNS = [
 
 
 def load_env_file() -> None:
-    env_path = Path(__file__).with_name(".env")
+    env_path = app_paths.data_dir() / ".env"
     if not env_path.exists():
         return
     for line in env_path.read_text(encoding="utf-8").splitlines():
@@ -91,6 +93,22 @@ def env_optional_int(name: str, default: int | None) -> int | None:
     if raw.lower() in ("none", "all"):
         return None
     return int(raw)
+
+
+def env_price(name: str) -> int | None:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    if not re.fullmatch(r"[0-9]+", raw):
+        raise ValueError(f"{name} harus integer rupiah nonnegatif tanpa pemisah")
+    return int(raw)
+
+
+def env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "1" if default else "0").strip()
+    if raw not in ("0", "1"):
+        raise ValueError(f"{name} harus 0 atau 1")
+    return raw == "1"
 
 
 def env_pair(name: str, default: tuple[int, int]) -> tuple[int, int]:
@@ -139,20 +157,26 @@ def launch_chrome_cdp(p, profile_dir: str, start_url: str = "about:blank"):
             "about:blank",
         ]
     )
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                break
-        except OSError:
-            time.sleep(0.3)
-    browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-    context = browser.contexts[0]
-    page = context.pages[0] if context.pages else context.new_page()
-    if start_url and start_url != "about:blank":
-        page.goto(start_url, wait_until="domcontentloaded", timeout=60000)
-        time.sleep(2)
-    return browser, page, proc
+    browser = None
+    try:
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=1):
+                    break
+            except OSError:
+                time.sleep(0.3)
+        browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        context = browser.contexts[0]
+        page = context.pages[0] if context.pages else context.new_page()
+        if start_url and start_url != "about:blank":
+            page.goto(start_url, wait_until="domcontentloaded", timeout=60000)
+            time.sleep(2)
+        return browser, page, proc
+    except BaseException:
+        # Caller belum menerima handle; setup yang diinterupsi tetap harus cleanup.
+        close_chrome_cdp(browser, proc)
+        raise
 
 
 def close_chrome_cdp(browser, proc) -> None:
@@ -176,6 +200,28 @@ def close_chrome_cdp(browser, proc) -> None:
 def clean_price(raw_text: str):
     digits = re.sub(r"\D", "", raw_text or "")
     return int(digits) if digits else None
+
+
+def validate_price_range(min_price: int | None, max_price: int | None) -> None:
+    for value in (min_price, max_price):
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError("Batas harga harus integer rupiah nonnegatif atau kosong")
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise ValueError("Harga minimum tidak boleh melebihi maksimum")
+
+
+def filter_rows_by_price(
+    rows: list[dict], min_price: int | None, max_price: int | None
+) -> list[dict]:
+    validate_price_range(min_price, max_price)
+    if min_price is None and max_price is None:
+        return rows
+    return [
+        row for row in rows
+        if row.get("price") is not None
+        and (min_price is None or row["price"] >= min_price)
+        and (max_price is None or row["price"] <= max_price)
+    ]
 
 
 def extract_year(parts: list[str], title: str) -> str:
@@ -301,8 +347,11 @@ def fetch_seller_contact(page, seller_id: str) -> dict:
     return {}
 
 
-def save_rows(rows: list, columns: list, output_csv: str) -> pd.DataFrame:
+def save_rows(
+    rows: list, columns: list, output_csv: str, *, allow_fallback: bool = True
+) -> pd.DataFrame:
     """Dedupe berdasarkan url, rapikan kolom, lalu simpan CSV (UTF-8-SIG)."""
+    output_csv = str(app_paths.data_dir() / output_csv)
     df = pd.DataFrame(rows)
     print(f"\nTotal rows collected: {len(rows)}")
     if not df.empty:
@@ -313,18 +362,24 @@ def save_rows(rows: list, columns: list, output_csv: str) -> pd.DataFrame:
         print("DataFrame kosong — tidak ada data terscrape.")
     df = df.reindex(columns=columns)
 
+    saved_path = output_csv
     try:
         df.to_csv(output_csv, index=False, encoding="utf-8-sig")
-        print(f"Selesai! Tersimpan di {output_csv}: {len(df)} baris")
     except Exception as e:
         print(f"GAGAL simpan CSV: {e}")
-        # Fallback: coba simpan ke nama lain
-        fallback = output_csv.replace(".csv", f"_backup_{int(time.time())}.csv")
+        if not allow_fallback:
+            raise
+        path = Path(output_csv)
+        saved_path = str(path.with_name(f"{path.stem}_backup_{int(time.time())}{path.suffix}"))
         try:
-            df.to_csv(fallback, index=False, encoding="utf-8-sig")
-            print(f"Disimpan ke fallback: {fallback}")
+            df.to_csv(saved_path, index=False, encoding="utf-8-sig")
+            print(f"Disimpan ke fallback: {saved_path}")
         except Exception as e2:
             print(f"Fallback juga gagal: {e2}")
+            raise
+
+    df.attrs["output_csv"] = str(saved_path)
+    print(f"Selesai! Tersimpan di {saved_path}: {len(df)} baris")
 
     preview = [c for c in ("title", "price", "year", "location") if c in df.columns]
     if not df.empty and preview:
@@ -353,9 +408,12 @@ class BaseScraper:
 
     urls: list[str] = []
     output_csv = "output.csv"
+    allow_csv_fallback = True
     csv_columns: list[str] = []
     detail_fields: list[str] = []
 
+    min_price: int | None = None
+    max_price: int | None = None
     max_pages = 3
     max_retries = 3
     page_delay = (5, 9)      # jeda acak antar halaman (detik)
@@ -479,6 +537,7 @@ class BaseScraper:
             print(f"  [detail {idx}/{len(targets)}] {row.get('title', '')[:45]}")
 
     def run(self, random_pages: bool = False) -> pd.DataFrame:
+        validate_price_range(self.min_price, self.max_price)
         rows = []
         seen_urls = set()
 
@@ -503,9 +562,16 @@ class BaseScraper:
                     self.scrape_page(page, target_url, rows, seen_urls, random_pages)
                     time.sleep(random.uniform(6, 12))
 
-                # 3) Ambil detail produk + kontak untuk tiap item unik
+                before_filter = len(rows)
+                rows = filter_rows_by_price(rows, self.min_price, self.max_price)
+                print(f"\nFilter harga: {before_filter} -> {len(rows)} item")
+
+                # 3) Ambil detail produk + kontak untuk tiap item unik yang lolos filter
                 self.enrich_rows_with_detail(page, rows)
             finally:
                 close_chrome_cdp(browser, proc)
 
-        return save_rows(rows, self.csv_columns, self.output_csv)
+        return save_rows(
+            rows, self.csv_columns, self.output_csv,
+            allow_fallback=self.allow_csv_fallback,
+        )

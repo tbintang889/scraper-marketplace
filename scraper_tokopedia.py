@@ -4,8 +4,9 @@ import os
 import random
 import re
 import time
-from pathlib import Path
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
+
+import app_paths
 
 from scraper_core import (
     CSV_COLUMNS,
@@ -13,6 +14,8 @@ from scraper_core import (
     BaseScraper,
     clean_price,
     dismiss_notification_popup,
+    env_bool,
+    env_price,
     env_int,
     env_optional_int,
     extract_year,
@@ -30,6 +33,9 @@ TOKOPEDIA_SEARCH_KEYWORDS = [
 ]
 TOKOPEDIA_LOCATION = os.environ.get("TOKOPEDIA_LOCATION", "Surabaya").strip()
 TOKOPEDIA_OUTPUT_CSV = os.environ.get("TOKOPEDIA_OUTPUT_CSV", "sample_tokopedia.csv")
+TOKOPEDIA_MIN_PRICE = env_price("TOKOPEDIA_MIN_PRICE")
+TOKOPEDIA_MAX_PRICE = env_price("TOKOPEDIA_MAX_PRICE")
+CSV_ALLOW_FALLBACK = env_bool("CSV_ALLOW_FALLBACK", True)
 TOKOPEDIA_MAX_SCROLLS = env_int("TOKOPEDIA_MAX_SCROLLS", 3)
 TOKOPEDIA_MAX_DETAIL_ITEMS = env_optional_int("TOKOPEDIA_MAX_DETAIL_ITEMS", 10)
 
@@ -60,13 +66,16 @@ def _is_meta_line(line: str) -> bool:
 class TokopediaScraper(BaseScraper):
     name = "Tokopedia"
     start_url = "https://www.tokopedia.com/"
-    profile_dir = str(Path(__file__).parent / "tokopedia_profile")
+    profile_dir = str(app_paths.data_dir() / "tokopedia_profile")
     email = ""
     password = ""
 
     urls = build_search_urls(TOKOPEDIA_SEARCH_KEYWORDS)
     location = TOKOPEDIA_LOCATION
     output_csv = TOKOPEDIA_OUTPUT_CSV
+    min_price = TOKOPEDIA_MIN_PRICE
+    max_price = TOKOPEDIA_MAX_PRICE
+    allow_csv_fallback = CSV_ALLOW_FALLBACK
     csv_columns = CSV_COLUMNS
     detail_fields = DETAIL_FIELDS
 
@@ -150,7 +159,6 @@ class TokopediaScraper(BaseScraper):
         description = re.sub(r"^Deskripsi Produk", "", data.get("description", "")).strip()
         seller_phone = extract_phones(description, data.get("product_name", ""))
         return {
-            "description": description,
             "category_id": data.get("category", ""),
             "brand": "",
             "model": "",

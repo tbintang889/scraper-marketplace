@@ -2,3 +2,8 @@
 /__pycache__
 olx_profile/
 tokopedia_profile/
+outputs/
+tests/__pycache__/
+__pycache__/
+build/
+dist/

@@ -2,6 +2,16 @@
 
 Dokumen ini berisi pelajaran penting dari pengembangan scraper agar agent/developer berikutnya tidak mengulang kesalahan yang sama.
 
+## Aturan Branch dan Pull Request
+
+- Setiap task/update baru dikerjakan di branch khusus, bukan langsung di `main`. Gunakan nama deskriptif seperti `feat/<fitur>`, `fix/<masalah>`, atau `docs/<topik>`.
+- Buat branch sebelum mengubah file. Simpan plan, implementasi, pengujian, dan dokumentasi terkait dalam branch task yang sama; jangan mencampur task lain.
+- Untuk dashboard scraper dan distribusi Windows EXE, gunakan branch `feat/dashboard-scraper-exe` dengan acuan `docs/plans/plan_2026-12-23_01_dashboard_scraper_exe.md`.
+- Perubahan perilaku wajib TDD: tulis dan jalankan tes yang gagal (RED), implementasikan sampai lulus (GREEN), lalu refactor dan jalankan regresi. Catat bukti hasil tes pada plan.
+- Integrasikan perubahan melalui pull request ke `main`. Jangan push, membuat PR, merge, atau menghapus branch tanpa permintaan/persetujuan pengguna.
+- Branch boleh dihapus setelah PR sudah **di-merge** dan pekerjaan sudah tersimpan di branch tujuan; PR yang baru dibuka belum cukup. Pindah ke branch lain sebelum menghapus branch lokal, gunakan penghapusan aman (`git branch -d`), dan jangan force-delete jika Git menolak—periksa dulu status merge (termasuk squash merge) bersama pengguna.
+- Jangan reset/rebase atau membuang commit/perubahan yang sudah ada hanya untuk merapikan branch. Laporkan jika branch dasar memiliki commit lokal yang belum dipush.
+
 ## Perintah Penting
 
 ```bash
@@ -9,7 +19,10 @@ pip install playwright pandas    # dependency (tanpa python-dotenv / requests)
 python scraper_olx.py                # run normal OLX (halaman urut 1..MAX_PAGES)
 python scraper_olx.py --random-pages # urutan halaman OLX diacak tiap URL
 python scraper_tokopedia.py          # run Tokopedia (scroll sesuai TOKOPEDIA_MAX_SCROLLS)
-python -m py_compile scraper_core.py scraper_olx.py scraper_tokopedia.py
+python launcher.py                   # dashboard lokal, terminal tetap terbuka
+python -m unittest discover -s tests -v  # offline, tanpa browser/internet
+python -m unittest tests.browser_dashboard -v  # acceptance Chrome/Edge terpisah
+python -m py_compile scraper_core.py scraper_olx.py scraper_tokopedia.py web_server.py launcher.py app_paths.py
 ```
 
 Repo git lokal ada (tidak ada index CodeGraph); `.env`, `__pycache__/`, `olx_profile/`, `tokopedia_profile/` masuk `.gitignore`.
@@ -20,6 +33,26 @@ Repo git lokal ada (tidak ada index CodeGraph); `.env`, `__pycache__/`, `olx_pro
 - `scraper_olx.py` — konfigurasi `.env` OLX (level modul, tetap bisa diakses `import scraper_olx as s`) + `OlxScraper(BaseScraper)` berisi `login()`, `parse_listing_item()`, `extract_detail()`, `search_urls()`, `enrich_contact()` (kontak + reveal nomor).
 - `scraper_tokopedia.py` — konfigurasi `TOKOPEDIA_*` + `TokopediaScraper(BaseScraper)` berisi `parse_listing_item()`, `extract_detail()`, `_apply_location_filter()`, `scrape_page()` (infinite scroll); tanpa login, nomor HP hanya fallback dari deskripsi/judul.
 - Marketplace baru = subclass `BaseScraper` baru di file `scraper_<nama>.py`; jangan menaruh konfigurasi marketplace di core.
+- `app_paths.py`: source = folder proyek; frozen data = parent EXE, aset = bundle `_MEIPASS`. `.env`, profil dan output tidak boleh ditulis ke `_internal`. Output relatif CLI dihitung dari `data_dir()`, bukan cwd. Probe writable hanya file temp milik aplikasi, jangan hapus data existing.
+- `launcher.py`: mode normal dashboard, mode `--run-scraper olx|tokopedia` worker saja. Lazy import scraper sesudah environment siap. Bind/listen dulu sebelum `webbrowser.open`; port 8000 sibuk fallback 0 dan cetak port aktual.
+- `web_server.py`: satu worker per server memakai lock; output unik `outputs/<job_id>/results.csv`, `CSV_ALLOW_FALLBACK=0`. Sukses wajib exit 0 + header tepat + semua record CSV valid, termasuk UTF-8. Jangan mempublikasikan hasil lama pada job baru yang gagal.
+- API loopback/Host aktual, POST Origin dan token CSRF per server, body <=16384 byte, allowlist aset dan ID tersimpan, CSP/nosniff/no-store; jangan membuka CORS/direktori proyek. Defaults hanya konfigurasi allowlist, tidak mengimpor modul marketplace/membocorkan akun.
+- `web/`: teks via `textContent`, link http(s) saja + noopener/noreferrer, tanpa gambar eksternal otomatis. Poll 2 detik setelah request selesai, revision guard mencegah respons lama, retry koneksi tidak mengulang POST. Tabel 50 baris; unduhan file asli setelah sukses.
+- Shutdown normal mencoba Ctrl+Break pada process group worker Windows (handler menghasilkan KeyboardInterrupt agar finally CDP berjalan); jika timeout gunakan taskkill hanya `/PID <worker> /T /F`. Jangan taskkill berdasarkan nama chrome.exe. End Task/crash tidak menjamin cleanup.
+
+## Kontrak Dashboard, Harga, dan CSV
+
+- 27 kolom unik tanpa `description`, urutan mengikuti `CSV_COLUMNS`. Tokopedia tetap membaca deskripsi sementara untuk `extract_phones`; jangan hapus fallback nomor. File sample lama tidak dimigrasikan otomatis.
+- Harga `MIN_PRICE`/`MAX_PRICE` dan `TOKOPEDIA_MIN_PRICE`/`TOKOPEDIA_MAX_PRICE`: kosong None, integer rupiah nonnegatif, minimum <= maksimum, batas inklusif. Filter bersama setelah semua listing/keyword dan sebelum detail/batas detail; harga kosong ditolak hanya jika filter aktif. Tidak mengubah pagination/filter resmi lokasi.
+- `.env` batas detail kosong memakai default 10, none/all semua, 0 tanpa detail. FORM dashboard kosong menjadi null lalu worker `all` (semua). Jangan menyamakan dua kontrak kosong ini.
+- CSV_ALLOW_FALLBACK hanya 0/1; CLI default 1 mempertahankan backup, seluruh tujuan gagal wajib raise. DataFrame `attrs['output_csv']` memuat path aktual setelah berhasil. Hasil kosong tetap berheader 27 kolom.
+- Save → validasi → show/download. Refresh memulihkan job selama server hidup, tanpa histori setelah restart; output tetap di disk. Menutup tab tidak menghentikan server; terminal Ctrl+C untuk berhenti.
+- Lock hanya per server, bukan lintas instance: wajib satu instance/profil, jangan CLI bersamaan. Login OLX via `.env` atau profil existing; browser Chrome/Edge terlihat dan internet tetap dibutuhkan.
+- Filter harga lokal bukan jaminan harga tunai/relevansi unit: DP/cicilan dan batas halaman/scroll wajib dijelaskan pengguna.
+- CSV adalah input penjual tidak tepercaya: impor nomor sebagai teks di Excel, jangan aktifkan formula. Quoting/menghapus deskripsi bukan mitigasi formula CSV. Jangan otomatis mengubah nilai CSV tanpa persetujuan perubahan format.
+- Dependency runtime tetap stdlib + pandas + Playwright. `requirements-build.txt` mempin toolchain Windows x64; `ScraperKendaraan.spec` memakai onedir console + web assets dan hook resmi. `build.ps1` wajib suite offline green sebelum compile, cek exit native command, allowlist root payload dan larangan `.env`/profil/CSV/browser unduhan, sertakan dotfile `.env.example` ke ZIP. Jangan gunakan glob seluruh proyek sebagai data bundle.
+- Rebuild menolak overwrite dist folder/ZIP existing karena mungkin berisi data pengguna; jangan mengganti penolakan dengan recursive delete/--noconfirm pada folder data. Pindah/rename artefak hanya secara sadar setelah memeriksa target.
+- `python -m tests.frozen_acceptance [--live]` hanya smoke paket di mesin developer, bukan no-Python acceptance. Mode live memerlukan izin, profil baru dan output terpisah; bukti temp jangan dibagikan karena bisa berisi data penjual. Build/EXE dan no-Python acceptance tetap gate terpisah, jangan menyebut source/PATH bersih sebagai bukti komputer tanpa Python.
 
 1. `.env` dibaca oleh `load_env_file()` (parser stdlib, tanpa dependency) memakai `os.environ.setdefault`.
 2. `LOCATION` + `CATEGORY` membentuk satu URL dasar: `https://www.olx.co.id/{LOCATION}/{CATEGORY}` (`URLS = [SEARCH_BASE]`).
@@ -82,7 +115,7 @@ Repo git lokal ada (tidak ada index CodeGraph); `.env`, `__pycache__/`, `olx_pro
 - Cek konfigurasi: `python -c "import scraper_olx as s; print(s.URLS, s.MAX_PAGES, s.MAX_DETAIL_ITEMS)"`
 - Uji flag: `python scraper_olx.py --help` dan `python scraper_tokopedia.py --help`
 - Uji normalisasi nomor: `python -c "from scraper_core import extract_phones; print(extract_phones('WA 0899 7895 858 / 0813-3333-4444'))"` → `+628997895858, +6281333334444`
-- Uji ringkas Tokopedia: `TOKOPEDIA_MAX_SCROLLS=1`, `TOKOPEDIA_MAX_DETAIL_ITEMS=2`, satu keyword; pastikan log menampilkan `Filter lokasi resmi aktif: <kota> (fcity=...)`, semua `location` sesuai kota, 28 kolom, dan 2 baris detail terisi `category_id`/`ownership_status`/`seller_id`/`seller_name`/`seller_profile_url` (serta `seller_phone` bila nomor ditulis penjual).
+- Uji ringkas Tokopedia: `TOKOPEDIA_MAX_SCROLLS=1`, `TOKOPEDIA_MAX_DETAIL_ITEMS=2`, satu keyword; pastikan log menampilkan `Filter lokasi resmi aktif: <kota> (fcity=...)`, semua `location` sesuai kota, 27 kolom tanpa description, dan maksimal 2 baris detail terisi `category_id`/`ownership_status`/`seller_id`/`seller_name`/`seller_profile_url` (serta `seller_phone` bila nomor ditulis penjual). Minta izin sebelum live test yang memakai kredensial/profil, jangan overwrite sample lama.
 - Uji satu item (opsional): `OlxScraper().login(page)` → `fetch_detail(page, {"url": ...})` (pakai `launch_chrome_cdp(p, OlxScraper.profile_dir, OlxScraper.start_url)`); pastikan `seller_phone` terisi format `+62...`.
 - Setelah run penuh: cek `sample_olx.csv` jumlah baris, semua `location` mengandung nama kota, dan hitung `seller_phone`/`seller_email`/`seller_about` yang terisi.
 - Jangan menambah dependency baru bila stdlib cukup (`.env` parser sengaja manual).

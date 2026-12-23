@@ -6,6 +6,10 @@ Script otomatisasi *web scraping* menggunakan **Python**, **Playwright**, dan **
 - `scraper_core.py` — Helper netral + `BaseScraper` (alur Chrome CDP → login → listing → keyword → detail → CSV) + skema kolom bersama (`DETAIL_FIELDS`, `CSV_COLUMNS`).
 - `scraper_olx.py` — Bagian spesifik OLX: login, parsing kartu listing, detail `window.__APP`, kontak penjual (`enrich_contact`), dan `main()`.
 - `scraper_tokopedia.py` — Bagian spesifik Tokopedia: filter lokasi resmi, infinite scroll, parsing kartu & detail PDP, dan `main()`.
+- `launcher.py` — Entry point dashboard lokal dan worker source/frozen.
+- `web_server.py` / `web/` — API lokal, satu job aktif, serta form/status/tabel/unduhan.
+- `app_paths.py` — Pemisahan aset aplikasi dan data persisten (`.env`, profil, `outputs/`).
+- `tests/` — Tes otomatis offline; `tests/browser_dashboard.py` adalah acceptance UI terpisah.
 - `.env.example` / `.env` — Konfigurasi OLX (`LOCATION`, dsb.) dan Tokopedia (`TOKOPEDIA_*`).
 - `test_olx.py` — Skrip uji coba lama untuk satu URL pencarian (belum mengikuti `.env`).
 - `sample_olx.csv` — Keluaran OLX; `sample_tokopedia.csv` — keluaran Tokopedia (kolom sama).
@@ -13,10 +17,10 @@ Script otomatisasi *web scraping* menggunakan **Python**, **Playwright**, dan **
 - `README.md` — Dokumentasi instalasi dan cara menjalankan proyek.
 
 ## Cara Instalasi
-1. Pastikan **Python 3** dan **Google Chrome** (atau Microsoft Edge) sudah terpasang.
+1. Pastikan **Python 3.10+** dan **Google Chrome** (atau Microsoft Edge) sudah terpasang. Gunakan interpreter yang sama untuk instalasi dependency dan menjalankan aplikasi.
 2. Instal *library* yang dibutuhkan:
    ```bash
-   pip install playwright pandas
+    python -m pip install playwright pandas
    ```
 3. Tidak perlu `playwright install chromium` — scraper memakai Chrome sistem lewat CDP. Tidak ada dependency tambahan untuk membaca `.env`.
 
@@ -29,12 +33,14 @@ Salin `.env.example` menjadi `.env`, lalu sesuaikan:
 | `CATEGORY` | Slug kategori | `motor-bekas_c200` |
 | `SEARCH_KEYWORDS` | Keyword tambahan, pisahkan koma; dijalankan setelah URL utama | `motor bekas,Motor` |
 | `OUTPUT_CSV` | Nama file hasil | `sample_olx.csv` |
+| `MIN_PRICE` / `MAX_PRICE` | Rupiah utuh nonnegatif; kosong berarti tanpa batas | `5000000` / `15000000` |
+| `CSV_ALLOW_FALLBACK` | `1` mencoba file backup bila simpan CLI gagal; `0` langsung gagal. Dashboard selalu memakai `0` | `1` |
 | `MAX_PAGES` | Batas halaman per URL | `3` |
 | `MAX_RETRIES` | Percobaan ulang saat gagal/blokir | `3` |
 | `PAGE_DELAY` | Jeda acak antar halaman (detik, `min,max`) | `5,9` |
 | `RETRY_WAIT` | Jeda saat kena blokir OLX (`min,max`) | `25,50` |
 | `DETAIL_DELAY` | Jeda acak antar halaman detail (`min,max`) | `1,3` |
-| `MAX_DETAIL_ITEMS` | Jumlah item yang diambil detailnya (`none`/`all` = semua) | `10` |
+| `MAX_DETAIL_ITEMS` | Batas detail (`none`/`all` = semua; kosong memakai default 10; `0` tanpa detail) | `10` |
 | `OLX_EMAIL` / `OLX_PASSWORD` | Akun OLX agar nomor penjual bisa di-reveal; kosongkan untuk tanpa login | — |
 
 URL utama OLX dibentuk otomatis dari `LOCATION` dan `CATEGORY`: `https://www.olx.co.id/{LOCATION}/{CATEGORY}`. Ganti `LOCATION` untuk pindah area (harus slug OLX yang valid).
@@ -46,10 +52,35 @@ Variabel Tokopedia (prefix sendiri, tidak bentrok dengan OLX):
 | `TOKOPEDIA_SEARCH_KEYWORDS` | Keyword pencarian, pisahkan koma | `motor bekas surabaya,honda vario 125 bekas surabaya` |
 | `TOKOPEDIA_LOCATION` | Nama kota persis seperti opsi filter "Lokasi" resmi Tokopedia (diterapkan otomatis, mis. `Surabaya` → URL `fcity=252`) | `Surabaya` |
 | `TOKOPEDIA_MAX_SCROLLS` | Jumlah scroll (infinite scroll) per pencarian | `3` |
-| `TOKOPEDIA_MAX_DETAIL_ITEMS` | Jumlah item yang diambil detailnya (`none`/`all` = semua) | `10` |
+| `TOKOPEDIA_MAX_DETAIL_ITEMS` | Batas detail (`none`/`all` = semua; kosong memakai default 10; `0` tanpa detail) | `10` |
 | `TOKOPEDIA_OUTPUT_CSV` | Nama file CSV Tokopedia (kolom sama dengan OLX) | `sample_tokopedia.csv` |
+| `TOKOPEDIA_MIN_PRICE` / `TOKOPEDIA_MAX_PRICE` | Rentang harga lokal Tokopedia, aturan sama seperti OLX | kosong |
+
+Harga tidak menerima titik/koma, pecahan, nilai negatif, atau minimum di atas maksimum. Batas inklusif; saat filter aktif, listing tanpa harga dilewati. Filter dilakukan setelah listing semua URL/keyword terkumpul, **sebelum detail dan batas detail**, bukan filter harga resmi marketplace. Harga bisa berupa DP/cicilan, bukan harga tunai; halaman/scroll membatasi cakupan pencarian.
 
 ## Cara Menjalankan
+
+### Dashboard lokal
+
+```bash
+python launcher.py
+```
+
+1. Buka URL yang dicetak di terminal (browser biasanya terbuka otomatis). Server hanya di `127.0.0.1`, mencoba port 8000 lalu port kosong bila terpakai.
+2. Pilih marketplace, lokasi, keyword dan batas pencarian. OLX memakai slug lokasi/kategori; Tokopedia memakai nama kota dan keyword wajib. Nilai awal berasal dari konfigurasi aman, bukan kredensial.
+3. Di form, batas detail **kosong = semua**, `0` = tanpa detail. Ini berbeda dengan nilai kosong `.env` yang memakai default 10. Opsi acak mengacak urutan halaman OLX atau jumlah ronde scroll Tokopedia.
+4. Klik **Mulai scraping**. Chrome/Edge scraper harus tetap terlihat. Dashboard hanya mengubah environment worker untuk job itu; tidak menulis ulang `.env`.
+5. **Simpan dahulu → periksa CSV → tampilkan.** Hanya worker exit 0 dengan CSV valid yang dinyatakan sukses. Hasil kosong tetap sukses dengan header 27 kolom. Job gagal tidak menampilkan hasil job lama sebagai hasil baru.
+6. Tabel menampilkan 50 baris per halaman. **Unduh CSV** mengambil file job asli, bukan ekspor ulang tabel.
+
+File dashboard: `outputs/<job_id>/results.csv`. Refresh memulihkan job selama server yang sama masih hidup. Setelah restart tidak ada histori di dashboard, tetapi file output tetap tersedia di disk. Hapus/pindahkan data hanya secara manual bila memang diinginkan.
+
+**Satu job aktif per server. Jalankan hanya satu instance aplikasi; jangan jalankan CLI/instance lain bersamaan dengan profil marketplace yang sama.** Lock tidak berlaku lintas instance. Login OLX memakai `OLX_EMAIL`/`OLX_PASSWORD` di `.env` atau sesi existing `olx_profile/`; dashboard tidak menyediakan input kredensial. Tokopedia tanpa login, nomor hanya bila ditulis penjual.
+
+Biarkan terminal terbuka. Menutup tab **tidak** menghentikan server. Untuk berhenti normal tekan **Ctrl+C** di terminal; worker diberi kesempatan cleanup, lalu Windows memakai fallback process-tree khusus worker milik aplikasi jika perlu. End Task, crash, atau listrik mati tidak menjamin cleanup. Saat koneksi terputus gunakan **Coba hubungkan lagi**, jangan langsung menjalankan instance baru.
+
+### CLI lama
+
 ```bash
 python scraper_olx.py                 # urutan halaman normal (1..MAX_PAGES)
 python scraper_olx.py --random-pages  # urutan halaman diacak tiap URL
@@ -60,25 +91,49 @@ python scraper_tokopedia.py --random-pages  # jumlah scroll diacak 1..MAX_SCROLL
 - Biarkan jendela Chrome terbuka sampai proses selesai; hasil otomatis tersimpan ke `OUTPUT_CSV` / `TOKOPEDIA_OUTPUT_CSV`.
 - Login OLX dijalankan otomatis di awal bila kredensial diisi; Tokopedia tidak perlu login.
 - Jika `python` tidak dikenali di Windows, gunakan path `python.exe` atau aktifkan virtual environment.
+- Path relatif output CLI dihitung dari folder proyek (bukan current working directory); file absolut tetap dipakai apa adanya. CLI dapat menimpa file output dengan nama sama; gunakan nama baru jika ingin mempertahankan hasil lama. Kegagalan seluruh tujuan simpan menghasilkan error, bukan sukses palsu.
+
+### Lokasi data dan distribusi
+
+Mode source memakai folder proyek untuk `.env`, `outputs/` dan profil persisten. Mode frozen dirancang menaruh data di sebelah EXE, dengan aset di bundle `_internal/`; jangan memindahkan/menghapus profil existing secara otomatis. Gunakan folder writable, bukan Program Files. `.env` dan folder profil memuat kredensial/cookie: jangan commit, upload, atau bagikan. Environment sistem yang sudah terisi mengalahkan nilai `.env`.
+
+ZIP/EXE Windows x64 tersedia sebagai **kandidat uji**, tetapi acceptance di komputer bersih tanpa Python **masih tertunda**. Keberhasilan build atau smoke test mesin development bukan bukti lulus distribusi. Ekstrak seluruh ZIP dan jangan pisahkan EXE dari `_internal/`. Unsigned EXE dapat memunculkan SmartScreen; jangan menonaktifkan antivirus untuk mengakalinya.
+
+### Build portable Windows x64 (developer)
+
+```powershell
+python -m pip install -r requirements-build.txt
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Toolchain teruji: CPython **3.15.3 x64**, PyInstaller **6.22.3**, hooks-contrib **2026.11**, pandas **3.1.2**, Playwright **1.66.1**. Versi dependency build dipin; interpreter build harus kompatibel (bukan jaminan semua versi Python 3.10+ cocok dengan pin ini). `BUILD-INFO.txt` mencatat versi aktual. Script menjalankan seluruh tes offline sebelum packaging, gagal bila native command gagal, dan memakai hook resmi pandas/Playwright. Browser Chromium tidak dibundel; driver Node/resource Playwright tetap disertakan.
+
+Artefak: `dist/ScraperKendaraan/ScraperKendaraan.exe` dan `dist/ScraperKendaraan-windows-x64.zip`. ZIP hanya berisi folder onedir, `.env.example`, `PETUNJUK.txt`, dan `BUILD-INFO.txt`; tidak membawa `.env`, cookie, profil, CSV atau outputs pengembang. `.env.example` berada di luar `_internal/` agar dapat disalin pengguna.
+
+**Rebuild tidak menimpa artefak existing.** Pindahkan/rename folder `dist/ScraperKendaraan` dan ZIP lama terlebih dahulu setelah mengamankan hasil/profil yang mungkin dibuat saat paket dijalankan. Script tidak menghapus data pengguna untuk mempermudah build.
+
+Smoke paket opsional pada mesin developer: `python -m tests.frozen_acceptance` (startup/path/restart) atau `python -m tests.frozen_acceptance --live` (akses nyata OLX/Tokopedia satu halaman/ronde dengan profil baru; jalankan hanya dengan izin). Tes mengekstrak ZIP ke temp terpisah, tidak memakai akun/profil asli. Tes ini **bukan** acceptance tanpa Python, walau PATH EXE dibersihkan dari interpreter developer. Checklist Fase10 tetap harus dijalankan di Sandbox/VM/Windows lain tanpa Python. Folder bukti smoke dapat memuat data penjual; jangan bagikan mentah.
 
 ## Alur Scraping
 1. Login OLX (opsional tapi disarankan untuk nomor penjual).
 2. Ambil daftar iklan dari URL utama per halaman (`?page=N`), dengan urutan normal/acak sesuai flag.
 3. Jalankan pencarian keyword (`SEARCH_KEYWORDS`) setelah URL utama selesai.
-4. Ambil detail produk + kontak penjual untuk `MAX_DETAIL_ITEMS` item pertama.
-5. Dedupe berdasarkan `url`, lalu simpan ke CSV (UTF-8-SIG).
+4. Terapkan filter harga lokal, lalu ambil detail + kontak untuk `MAX_DETAIL_ITEMS` item pertama yang lolos.
+5. Dedupe berdasarkan `url`, lalu simpan CSV 27 kolom (UTF-8-SIG), tanpa deskripsi.
 
 Khusus Tokopedia: buka URL search per keyword → terapkan filter "Lokasi" resmi (modal "Lihat selengkapnya", checkbox kota, Terapkan; URL hasil memuat `fcity=<id>`, dipakai ulang untuk keyword berikutnya) → scroll (infinite scroll, bukan `?page=N`) → ambil detail PDP untuk `TOKOPEDIA_MAX_DETAIL_ITEMS` item pertama. Nomor HP diambil sebagai fallback dari nomor yang ditulis penjual di deskripsi/judul dan dinormalisasi ke `+62...`.
 
-## Format Kolom Output (`sample_olx.csv` & `sample_tokopedia.csv` — kolom sama)
+## Format Kolom Output (27 kolom yang sama untuk kedua marketplace)
 - **Listing:** `source`, `title`, `price` (Int64), `year`, `location`, `posted_at`, `url`, `image_url`.
-- **Detail produk:** `description`, `category_id`, `brand`, `model`, `transmission`, `mileage`, `body_type`, `engine_capacity`, `documents`, `ownership_status`.
+- **Detail produk:** `category_id`, `brand`, `model`, `transmission`, `mileage`, `body_type`, `engine_capacity`, `documents`, `ownership_status`.
 - **Penjual/kontak:** `seller_type`, `seller_id`, `seller_name`, `seller_profile_url`, `seller_phone`, `seller_email`, `seller_verified`, `seller_bio`, `seller_about`, `seller_address`.
+
+`description` tidak diekspor ke CSV/tabel. Tokopedia tetap membaca deskripsi sementara untuk ekstraksi nomor HP. File sample lama tidak dimigrasikan atau ditimpa oleh dashboard. Gunakan parser CSV (`csv.DictReader`, bukan `split(',')`): nilai bisa mengandung koma, kutip dan newline.
 
 ## Catatan & Keterbatasan
 - Scraper menjalankan Chrome asli lalu attach via CDP; `playwright launch()` biasa memicu deteksi bot Akamai (nomor penjual gagal diambil).
 - Nomor penjual tidak selalu tersedia (sebagian seller menyembunyikan nomor / API mengembalikan `null`).
-- Nomor ditulis format `+62...`; Excel bisa membacanya sebagai angka/formula.
+- **CSV adalah data penjual yang tidak tepercaya.** Impor kolom nomor HP sebagai **teks** di Excel agar `+62...` terjaga dan jangan aktifkan formula dari data penjual. Nilai lain bisa diawali `=`, `+`, `-` atau `@`; penghapusan deskripsi tidak menghilangkan risiko formula CSV. Aplikasi tidak otomatis mengubah/menyanitasi nilai CSV; quoting CSV bukan perlindungan formula spreadsheet.
 - Popup OLX (notifikasi/MoEngage) ditutup otomatis, tapi format kartu iklan bisa berubah sewaktu-waktu.
 - Tokopedia tidak menampilkan nomor HP/email penjual (hanya Chat), jadi nomor diambil sebagai fallback dari nomor yang ditulis penjual di deskripsi/nama produk, dinormalisasi ke format `+62...` (mis. `0899 7895 858` → `+628997895858`); mayoritas item tetap kosong. `seller_email`/`seller_about` selalu kosong. Kolom lain diisi dari PDP: `ownership_status` = Kondisi (Baru/Bekas), `category_id` = kategori (jika ada), `seller_id` = username toko, `seller_profile_url` = halaman toko.
 - Tokopedia memakai infinite scroll, bukan `?page=N`; `&page=2` tidak berfungsi. Filter lokasi resmi memakai parameter `fcity` (mis. `252` = Surabaya) yang diambil otomatis dari modal filter.
@@ -87,3 +142,13 @@ Khusus Tokopedia: buka URL search per keyword → terapkan filter "Lokasi" resmi
 
 ## Menambah Marketplace Lain
 Buat file baru `scraper_<nama>.py` berisi subclass `BaseScraper` dari `scraper_core.py` (lihat `scraper_tokopedia.py` sebagai contoh), lalu override: `urls`/`search_urls()`, `start_url`, `profile_dir`, `csv_columns`, `detail_fields`, `login()`, `parse_listing_item()`, `extract_detail()`, dan bila perlu `enrich_contact()` / `scrape_page()`. Alur `run()` (Chrome CDP → login → listing → keyword → detail → simpan CSV) otomatis terpakai.
+
+## Verifikasi
+
+```bash
+python -m unittest discover -s tests -v
+python -m unittest tests.browser_dashboard -v
+python -m py_compile scraper_core.py scraper_olx.py scraper_tokopedia.py web_server.py launcher.py app_paths.py
+```
+
+Discovery `tests/` memakai fixture offline tanpa Chrome/internet; tes proses Windows otomatis dilewati di OS lain. Acceptance browser terpisah memakai Chrome/Edge sistem dengan profil automation terisolasi, bukan profil login marketplace. Jika browser tidak ditemukan, suite browser skip, bukan bukti UI lulus. Jangan menjalankan discovery dari root (`test_olx.py` adalah skrip live lama). Bukti per fase dan keterbatasan live ada di `docs/plans/plan_2026-12-23_01_dashboard_scraper_exe.md`.

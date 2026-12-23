@@ -3,8 +3,9 @@
 import os
 import re
 import time
-from pathlib import Path
 from urllib.parse import quote_plus
+
+import app_paths
 
 from scraper_core import (
     CSV_COLUMNS,
@@ -13,6 +14,8 @@ from scraper_core import (
     clean_price,
     close_chrome_cdp,
     dismiss_notification_popup,
+    env_bool,
+    env_price,
     env_int,
     env_optional_int,
     env_pair,
@@ -43,6 +46,9 @@ SEARCH_KEYWORDS = [
 ]
 
 OUTPUT_CSV = os.environ.get("OUTPUT_CSV", "sample_olx.csv")
+MIN_PRICE = env_price("MIN_PRICE")
+MAX_PRICE = env_price("MAX_PRICE")
+CSV_ALLOW_FALLBACK = env_bool("CSV_ALLOW_FALLBACK", True)
 MAX_PAGES = env_int("MAX_PAGES", 3)
 MAX_RETRIES = env_int("MAX_RETRIES", 3)
 PAGE_DELAY = env_pair("PAGE_DELAY", (5, 9))      # jeda acak antar halaman (detik)
@@ -67,12 +73,15 @@ class OlxScraper(BaseScraper):
     name = "OLX"
     start_url = "https://www.olx.co.id/"
     # Profile persisten: sesi login tidak hilang tiap run
-    profile_dir = str(Path(__file__).parent / "olx_profile")
+    profile_dir = str(app_paths.data_dir() / "olx_profile")
     email = OLX_EMAIL
     password = OLX_PASSWORD
 
     urls = URLS
     output_csv = OUTPUT_CSV
+    min_price = MIN_PRICE
+    max_price = MAX_PRICE
+    allow_csv_fallback = CSV_ALLOW_FALLBACK
     csv_columns = CSV_COLUMNS
     detail_fields = DETAIL_FIELDS
 
@@ -178,7 +187,6 @@ class OlxScraper(BaseScraper):
           }
           const addr = user.showroom_address || {};
           return {
-            description: ad.description || '',
             category_id: ad.category_id || '',
             brand: params['make'] || '',
             model: params['m_tipe'] || '',

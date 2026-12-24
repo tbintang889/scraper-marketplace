@@ -1,0 +1,6 @@
+# Toolchain Windows x64 yang diuji: CPython 3.15.3.
+# Runtime dipin untuk build; bukan dependency runtime baru.
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pandas==3.1.2
+playwright==1.66.1

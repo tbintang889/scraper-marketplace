@@ -1,0 +1,96 @@
+{
+  "verified_on": "2026-12-24",
+  "note": "Judul listing sintetis untuk fixture offline; tanpa data kontak penjual.",
+  "olx_categories": {
+    "motor-bekas": {
+      "slug": "motor-bekas_c200",
+      "vehicle_type": "motor",
+      "condition": "bekas"
+    },
+    "mobil-bekas": {
+      "slug": "mobil-bekas_c198",
+      "vehicle_type": "mobil",
+      "condition": "bekas"
+    },
+    "mobil-baru": {
+      "slug": "mobil-baru_c197",
+      "vehicle_type": "mobil",
+      "condition": "baru"
+    }
+  },
+  "tokopedia_categories": {
+    "motor-bekas": {
+      "path": "/p/otomotif/sepeda-motor-bekas",
+      "condition": "2",
+      "vehicle_type": "motor",
+      "condition_name": "bekas"
+    },
+    "motor-baru": {
+      "path": "/p/otomotif/sepeda-motor",
+      "condition": "1",
+      "vehicle_type": "motor",
+      "condition_name": "baru"
+    },
+    "mobil-bekas": {
+      "path": "/p/otomotif/mobil-bekas",
+      "condition": "2",
+      "vehicle_type": "mobil",
+      "condition_name": "bekas"
+    },
+    "mobil-baru": {
+      "path": "/p/otomotif/mobil",
+      "condition": "1",
+      "vehicle_type": "mobil",
+      "condition_name": "baru"
+    }
+  },
+  "sources": {
+    "olx": [
+      "https://www.olx.co.id/surabaya-kota_g4000216/motor-bekas_c200/q-vario",
+      "https://www.olx.co.id/surabaya-kota_g4000216/mobil-bekas_c198/q-avanza"
+    ],
+    "tokopedia": [
+      "https://www.tokopedia.com/p/otomotif/sepeda-motor/motor-matic-baru?q=vario",
+      "https://www.tokopedia.com/p/otomotif/mobil-bekas"
+    ]
+  },
+  "cases": [
+    {"title": "Honda Vario 160 2025 Baru", "category": "motor-baru", "accept": true},
+    {"title": "Yamaha NMAX 155 Baru 2025", "category": "motor-baru", "accept": true},
+    {"title": "Honda Vario 125 2018 Bekas", "category": "motor-bekas", "accept": true},
+    {"title": "Honda Beat Matic 2020 Mulus", "category": "motor-bekas", "accept": true},
+    {"title": "Vario bekas bonus helm, ban baru", "category": "motor-bekas", "accept": true},
+    {"title": "Toyota Avanza 2025 Baru", "category": "mobil-baru", "accept": true},
+    {"title": "Wuling Air EV 2025 Baru", "category": "mobil-baru", "accept": true},
+    {"title": "Toyota Avanza 2020 Bekas", "category": "mobil-bekas", "accept": true},
+    {"title": "Mitsubishi Xpander 2021 Bekas", "category": "mobil-bekas", "accept": true},
+
+    {"title": "Ban Vario 125 Tubeless", "category": "motor-bekas", "accept": false},
+    {"title": "Velg Vario 125 Racing", "category": "motor-bekas", "accept": false},
+    {"title": "Cover Vario 125", "category": "motor-bekas", "accept": false},
+    {"title": "Sparepart Vario 125", "category": "motor-bekas", "accept": false},
+    {"title": "Jual Ban Vario 125", "category": "motor-bekas", "accept": false},
+    {"title": "Jasa servis Vario 125", "category": "motor-bekas", "accept": false},
+    {"title": "Miniatur Vario 125", "category": "motor-bekas", "accept": false},
+    {"title": "Helm Vario Full Face", "category": "motor-bekas", "accept": false},
+    {"title": "Oli Motor Vario", "category": "motor-bekas", "accept": false},
+    {"title": "Sparepart Honda Vario 2018 125", "category": "motor-bekas", "accept": false},
+    {"title": "Roof Box Mobil Avanza", "category": "mobil-bekas", "accept": false},
+    {"title": "Kampas Rem Avanza", "category": "mobil-bekas", "accept": false},
+    {"title": "Breket aki / Tempat aki Vario cw 110 karbu lama original ( copotan )", "category": "motor-bekas", "accept": false},
+    {"title": "rangka frame sasis original honda vario 160", "category": "motor-bekas", "accept": false},
+    {"title": "kruk as bandulan setang seher Honda vario 125 fi kode kvn part ori normal", "category": "motor-bekas", "accept": false},
+    {"title": "kenalpot all new vario gen 2 (2018-2022): dari lotus original sijiro", "category": "motor-bekas", "accept": false},
+    {"title": "Gigi rasio vario 125 fi old - gear ratio vario 125 led", "category": "motor-bekas", "accept": false},
+    {"title": "Head vario 125 isi - blok head vario 125 kzr", "category": "motor-bekas", "accept": false},
+
+    {"title": "Toyota Avanza 2020 Bekas", "category": "motor-bekas", "accept": false},
+    {"title": "Honda Vario 125 2018 Bekas", "category": "mobil-bekas", "accept": false},
+    {"title": "Honda Vario 125 2018 Bekas", "category": "motor-baru", "accept": false},
+    {"title": "Honda Vario 160 2025 Baru", "category": "motor-bekas", "accept": false},
+    {"title": "Toyota Avanza 2020 Bekas", "category": "mobil-baru", "accept": false},
+    {"title": "Toyota Avanza 2025 Baru", "category": "mobil-bekas", "accept": false},
+    {"title": "Barang bagus murah", "category": "motor-bekas", "accept": false},
+    {"title": "Honda bekas mulus", "category": "motor-bekas", "accept": false}
+  ]
+}

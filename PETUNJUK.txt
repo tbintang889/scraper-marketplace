@@ -1,0 +1,122 @@
+SCRAPER KENDARAAN — PETUNJUK OPERASIONAL
+
+Status: ZIP/EXE Windows x64 sudah dapat dibangun. Acceptance di komputer
+bersih TANPA Python masih tertunda; paket ini kandidat uji, belum dinyatakan
+lulus acceptance distribusi. Tes di mesin development tidak menggantikannya.
+
+MENJALANKAN PAKET PORTABLE
+1. Ekstrak SELURUH ScraperKendaraan-windows-x64.zip ke folder writable.
+   Contoh: Documents\Scraper Kendaraan. Jangan gunakan Program Files.
+2. Pertahankan ScraperKendaraan.exe bersama folder _internal, .env.example,
+   PETUNJUK.txt dan BUILD-INFO.txt. Jangan jalankan hanya EXE yang dipisahkan.
+3. Jalankan ScraperKendaraan.exe. Python tidak perlu diinstal oleh pengguna;
+   runtime disertakan, tetapi Chrome/Edge sistem dan internet tetap diperlukan.
+4. Browser biasanya terbuka otomatis. Jika tidak, buka URL di terminal.
+5. Akun OLX opsional: salin .env.example menjadi .env di sebelah EXE dan isi
+   sendiri. Paket tidak membawa akun atau profil pengembang.
+6. .env, outputs, olx_profile dan tokopedia_profile berada di sebelah EXE,
+   bukan di _internal. Jangan mengganti folder ini dengan hasil build baru
+   tanpa mengamankan data sendiri; tidak ada migrasi/penghapusan otomatis.
+7. Unsigned EXE mungkin memunculkan SmartScreen. Verifikasi sumber/artefak;
+   jangan menonaktifkan antivirus. Signing bukan bagian versi ini.
+
+MENJALANKAN SOURCE
+1. Gunakan Python 3.10+ serta Chrome/Edge sistem dan koneksi internet.
+2. Instal dependency pada interpreter yang dipakai:
+   python -m pip install playwright pandas
+   Tidak perlu mengunduh Chromium Playwright.
+3. Salin .env.example ke .env bila perlu, lalu sesuaikan konfigurasi.
+   Jangan bagikan .env atau folder olx_profile/tokopedia_profile.
+4. Jalankan: python launcher.py
+   Buka URL sebenarnya dari terminal jika browser tidak terbuka otomatis.
+   Server lokal 127.0.0.1 mencoba port 8000, lalu port kosong bila terpakai.
+
+MENCARI DAN MENGUNDUH
+- OLX: gunakan slug lokasi, keyword boleh kosong. Pilihan kategori kendaraan:
+  Motor Bekas, Mobil Bekas, atau Mobil Baru; Motor Baru belum tersedia di OLX.
+- Tokopedia: keyword wajib dan lokasi berupa nama kota sesuai filter resmi.
+  Semua kategori (Motor/Mobil Baru/Bekas) tersedia.
+- Scraper memakai kategori resmi marketplace lalu memvalidasi judul listing
+  sebagai unit kendaraan sesuai tipe/kondisi sebelum mengambil detail.
+  Layanan, miniatur, sparepart, dan aksesoris (ban, velg, cover, helm, oli,
+  jasa servis, dll.) ditolak; kata bonus seperti "Vario bekas bonus helm,
+  ban baru" tetap lolos. Validasi berbasis judul bukan jaminan sempurna.
+- Jika kategori/kondisi resmi gagal diterapkan, proses berhenti dengan error
+  dan tidak diam-diam beralih ke pencarian umum.
+- Batas detail form kosong = semua, 0 = tanpa detail. Pada .env, none/all
+  = semua; kosong memakai default 10.
+- Harga: rupiah utuh nonnegatif tanpa titik/koma. Kosong = tanpa batas.
+  Minimum tidak boleh melebihi maksimum; batas ikut dihitung.
+- Filter harga lokal diterapkan sebelum detail. Item tanpa harga dilewati
+  saat filter aktif. Harga listing dapat berupa DP/cicilan, bukan harga tunai.
+  Halaman/scroll membatasi cakupan; bukan jaminan semua listing ditemukan.
+- Mulai scraping, tunggu Chrome yang terlihat selesai. Login OLX memakai
+  akun .env/profil existing; Tokopedia tidak perlu login. Nomor tidak selalu ada.
+- Dashboard memakai browser default; scraper membuka Chrome/Edge terpisah
+  dengan profil khusus. Dua jendela ini bukan dua scraper.
+- Tombol menampilkan Memulai lalu Sedang scraping; hasil muncul otomatis
+  setelah CSV valid tanpa reload. Gangguan jaringan saat memeriksa status
+  dicoba ulang tiap 2 detik, berhenti setelah 3 kegagalan berturut-turut.
+  Coba hubungkan lagi memeriksa job tersimpan, tidak mengirim ulang job.
+- Nama/nomor dapat kosong untuk listing di luar batas detail yang dipilih.
+- Centang "Hanya simpan yang memiliki nomor HP" (require_phone, default mati)
+  agar tabel dan CSV hanya berisi baris dengan minimal satu nomor HP valid.
+  Filter berjalan setelah batas detail; batas detail tidak ditambah dan nomor
+  tidak dijamin tersedia. Bila dicentang dengan batas detail 0, form memberi
+  peringatan bahwa hasil akan kosong; CSV kosong berheader 27 kolom tetap sukses
+  dan dapat diunduh. Tabel dan unduhan memakai file hasil tersaring yang sama.
+- Pengaturan form hanya berlaku untuk job itu, tidak mengubah .env.
+- CSV disimpan ke outputs/<job_id>/results.csv dan divalidasi sebelum
+  tabel/unduhan tersedia. Hasil kosong tetap CSV valid berheader 27 kolom.
+- Tabel 50 baris per halaman; Unduh CSV mengambil file asli dengan 27 kolom.
+  Deskripsi tidak diekspor. Tokopedia membaca deskripsi sementara untuk nomor.
+
+BATAS DAN KEAMANAN
+- Hanya satu instance aplikasi dan satu job aktif. Jangan menjalankan CLI
+  atau instance lain bersamaan dengan profil marketplace yang sama.
+- Refresh memulihkan job selama server hidup. Setelah restart tidak ada
+  histori dashboard, tetapi file outputs tetap di disk.
+- Biarkan terminal terbuka. Menutup tab bukan menghentikan aplikasi.
+  Tekan Ctrl+C di terminal untuk menutup normal. Cleanup worker/Chrome
+  milik aplikasi diupayakan; End Task/crash/listrik mati tidak menjaminnya.
+- Koneksi putus: Coba hubungkan lagi; periksa status sebelum mengirim ulang.
+- CSV berisi input penjual yang tidak tepercaya. Impor nomor +62 sebagai
+  teks di Excel dan jangan aktifkan formula dari data. Kolom lain pun bisa
+  memuat formula. Menghapus deskripsi/quoting CSV tidak menghapus risiko ini.
+  Nilai CSV tidak otomatis diubah atau disanitasi.
+- Simpan aplikasi di folder writable, bukan Program Files. Jangan hapus
+  profil persisten untuk mencoba memperbaiki masalah tanpa backup/persetujuan.
+- Mode source menyimpan .env/profil/output di folder proyek; output relatif
+  CLI juga dihitung dari folder proyek, bukan direktori terminal.
+
+CLI LAMA (tetap tersedia)
+  python scraper_olx.py
+  python scraper_olx.py --random-pages
+  python scraper_tokopedia.py
+  python scraper_tokopedia.py --random-pages
+CLI memakai OUTPUT_CSV/TOKOPEDIA_OUTPUT_CSV dan bisa menimpa nama yang sama.
+CSV_ALLOW_FALLBACK=1 mencoba backup jika penulisan utama gagal; dashboard
+selalu 0 agar file job yang diminta harus benar-benar tersimpan.
+REQUIRE_PHONE=0 (OLX) dan TOKOPEDIA_REQUIRE_PHONE=0 (Tokopedia) menerima 0/1;
+1 hanya menyimpan baris dengan nomor HP valid setelah batas detail, tanpa
+menambah batas detail.
+
+BUILD UNTUK DEVELOPER
+  python -m pip install -r requirements-build.txt
+  powershell -ExecutionPolicy Bypass -File .\build.ps1
+  powershell -ExecutionPolicy Bypass -File .\build.ps1 -OutputRoot dist-feedback-20261223
+-OutputRoot default dist; target lain menaruh folder aplikasi dan ZIP di sana
+tanpa menyentuh dist lama. PyInstaller --distpath, audit payload, dan ZIP
+memakai target yang sama; jalur spasi/non-ASCII didukung.
+Build menjalankan suite offline sebelum packaging, memakai PyInstaller onedir
+dengan terminal terlihat. Toolchain yang diuji ada di BUILD-INFO.txt.
+Script menolak overwrite folder ScraperKendaraan atau ZIP existing di target.
+Pindahkan/rename artefak lama secara sadar, termasuk data pengguna bila pernah
+dipakai; jangan hapus folder distribusi yang berisi hasil/profil untuk rebuild.
+Smoke memilih arsip eksplisit dengan:
+  python -m tests.frozen_acceptance --archive <path-zip>
+tanpa --archive memakai dist/ScraperKendaraan-windows-x64.zip (kompatibilitas).
+Build berhasil bukan bukti acceptance komputer tanpa Python. Jalankan checklist
+Fase10 pada Sandbox/VM/Windows lain sebelum menyebut kandidat siap distribusi.
+
+Lihat README.md dan plan di docs/plans/ untuk bukti tes dan batas yang tersisa.

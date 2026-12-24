@@ -21,14 +21,22 @@ from scraper_core import CSV_COLUMNS, validate_price_range
 
 FIELDS = {
     'marketplace', 'keywords', 'location', 'category', 'max_rounds',
-    'max_detail_items', 'min_price', 'max_price', 'random_pages',
+    'max_detail_items', 'min_price', 'max_price', 'random_pages', 'require_phone',
+}
+REQUIRED_FIELDS = FIELDS - {'require_phone'}
+CATEGORY_CODES = ('motor-bekas', 'mobil-bekas', 'mobil-baru', 'motor-baru')
+OLX_LEGACY_CATEGORIES = {
+    'motor-bekas_c200': 'motor-bekas',
+    'mobil-bekas_c198': 'mobil-bekas',
+    'mobil-baru_c197': 'mobil-baru',
 }
 
 
 def validate_settings(payload: dict) -> dict:
-    if not isinstance(payload, dict) or set(payload) != FIELDS:
+    if not isinstance(payload, dict) or not REQUIRED_FIELDS <= set(payload) <= FIELDS:
         raise ValueError('Field pengaturan tidak lengkap atau tidak dikenal')
     result = payload.copy()
+    result.setdefault('require_phone', False)
     for name in ('marketplace', 'keywords', 'location', 'category'):
         value = result[name]
         if not isinstance(value, str) or len(value) > 2000 or '\x00' in value:
@@ -38,8 +46,12 @@ def validate_settings(payload: dict) -> dict:
         raise ValueError('Marketplace tidak dikenal')
     if not result['location']:
         raise ValueError('Lokasi wajib diisi')
-    if result['marketplace'] == 'olx' and not result['category']:
-        raise ValueError('Kategori OLX wajib diisi')
+    if not result['category']:
+        raise ValueError('Kategori kendaraan wajib diisi')
+    if result['category'] not in CATEGORY_CODES:
+        raise ValueError('Kategori kendaraan tidak dikenal')
+    if result['marketplace'] == 'olx' and result['category'] == 'motor-baru':
+        raise ValueError('Motor baru belum tersedia di OLX')
     if result['marketplace'] == 'tokopedia' and not any(k.strip() for k in result['keywords'].split(',')):
         raise ValueError('Keyword Tokopedia wajib diisi')
     if type(result['max_rounds']) is not int or result['max_rounds'] < 1:
@@ -49,6 +61,8 @@ def validate_settings(payload: dict) -> dict:
         raise ValueError('Batas detail harus integer nonnegatif atau kosong')
     if type(result['random_pages']) is not bool:
         raise ValueError('Opsi acak harus boolean')
+    if type(result['require_phone']) is not bool:
+        raise ValueError('Opsi nomor wajib harus boolean')
     validate_price_range(result['min_price'], result['max_price'])
     return result
 
@@ -59,15 +73,15 @@ def build_scraper_env(settings: dict, output_csv: Path) -> dict[str, str]:
     prefix = '' if settings['marketplace'] == 'olx' else 'TOKOPEDIA_'
     values = {
         'SEARCH_KEYWORDS': settings['keywords'], 'LOCATION': settings['location'],
+        'CATEGORY': settings['category'],
         'OUTPUT_CSV': str(output_csv),
         'MIN_PRICE': '' if settings['min_price'] is None else str(settings['min_price']),
         'MAX_PRICE': '' if settings['max_price'] is None else str(settings['max_price']),
         'MAX_DETAIL_ITEMS': 'all' if settings['max_detail_items'] is None else str(settings['max_detail_items']),
+        'REQUIRE_PHONE': '1' if settings['require_phone'] else '0',
     }
     values['MAX_PAGES' if not prefix else 'MAX_SCROLLS'] = str(settings['max_rounds'])
     env.update({prefix + key: value for key, value in values.items()})
-    if not prefix:
-        env['CATEGORY'] = settings['category']
     env['CSV_ALLOW_FALLBACK'] = '0'
     return env
 
@@ -162,6 +176,13 @@ class JobManager:
 
 def dashboard_defaults() -> dict:
     scraper_core.load_env_file()
+    raw_olx = os.environ.get('CATEGORY', '').strip()
+    if raw_olx in CATEGORY_CODES and raw_olx != 'motor-baru':
+        olx_category = raw_olx
+    else:
+        olx_category = OLX_LEGACY_CATEGORIES.get(raw_olx, 'motor-bekas')
+    raw_tokopedia = os.environ.get('TOKOPEDIA_CATEGORY', '').strip()
+    tokopedia_category = raw_tokopedia if raw_tokopedia in CATEGORY_CODES else 'motor-bekas'
     defaults = {}
     for market, prefix in (('olx', ''), ('tokopedia', 'TOKOPEDIA_')):
         defaults[market] = {
@@ -169,12 +190,13 @@ def dashboard_defaults() -> dict:
             'keywords': os.environ.get(prefix + 'SEARCH_KEYWORDS', ''),
             'location': os.environ.get(prefix + 'LOCATION',
                                        'surabaya-kota_g4000216' if market == 'olx' else 'Surabaya'),
-            'category': os.environ.get('CATEGORY', 'motor-bekas_c200') if market == 'olx' else '',
+            'category': olx_category if market == 'olx' else tokopedia_category,
             'max_rounds': scraper_core.env_int(prefix + ('MAX_PAGES' if market == 'olx' else 'MAX_SCROLLS'), 3),
             'max_detail_items': scraper_core.env_optional_int(prefix + 'MAX_DETAIL_ITEMS', 10),
             'min_price': scraper_core.env_price(prefix + 'MIN_PRICE'),
             'max_price': scraper_core.env_price(prefix + 'MAX_PRICE'),
             'random_pages': False,
+            'require_phone': scraper_core.env_bool(prefix + 'REQUIRE_PHONE', False),
         }
     return defaults
 

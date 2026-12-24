@@ -32,13 +32,15 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live', action='store_true')
+    parser.add_argument('--archive', default=str(ROOT / 'dist' / 'ScraperKendaraan-windows-x64.zip'))
     args = parser.parse_args()
-    archive = ROOT / 'dist' / 'ScraperKendaraan-windows-x64.zip'
+    archive = Path(args.archive).resolve()
     temp_root = Path(os.environ['LOCALAPPDATA']) / 'Temp' / 'opencode'
     temp_root.mkdir(parents=True, exist_ok=True)
     workspace = Path(tempfile.mkdtemp(prefix='Frozen acceptance ruang é ', dir=temp_root))
     report = {'environment': 'development machine, NOT clean no-Python acceptance',
-              'workspace': str(workspace), 'live_requested': args.live, 'checks': [], 'jobs': []}
+              'workspace': str(workspace), 'archive': str(archive),
+              'live_requested': args.live, 'checks': [], 'jobs': []}
     with zipfile.ZipFile(archive) as bundle:
         names = bundle.namelist()
         assert bundle.testzip() is None
@@ -51,7 +53,7 @@ def main():
     # Lingkungan worker tidak mengambil konfigurasi/akun dari shell developer.
     config_names = {'LOCATION', 'CATEGORY', 'SEARCH_KEYWORDS', 'OUTPUT_CSV', 'MAX_PAGES', 'MAX_RETRIES',
                     'PAGE_DELAY', 'RETRY_WAIT', 'DETAIL_DELAY', 'MAX_DETAIL_ITEMS', 'MIN_PRICE',
-                    'MAX_PRICE', 'CSV_ALLOW_FALLBACK', 'CHROME_PATH'}
+                    'MAX_PRICE', 'CSV_ALLOW_FALLBACK', 'REQUIRE_PHONE', 'CHROME_PATH'}
     env = {key: value for key, value in os.environ.items()
            if key not in config_names and not key.startswith(('OLX_', 'TOKOPEDIA_', 'PYTHON', '_PYI_'))}
     env['PATH'] = str(Path(os.environ['WINDIR']) / 'System32')
@@ -160,9 +162,10 @@ def main():
                         else:
                             job = submit(settings)
                         assert request('GET', f'/api/jobs/{job["id"]}/rows')[0] == 409
+                        # Refresh recovery: job started via API is restored while running.
                         tab.reload()
                         expect(tab.locator('#job-status')).to_contain_text('berjalan')
-                        expect(tab.get_by_role('button', name='Mulai scraping', exact=True)).to_be_disabled()
+                        expect(tab.locator('#start-button')).to_be_disabled()
                         final = finish(job)
                         assert final['status'] == 'succeeded', final
                         code, raw = request('GET', f'/api/jobs/{job["id"]}/download')
@@ -175,9 +178,9 @@ def main():
                         assert page['total'] == len(rows) == final['row_count']
                         if market == 'tokopedia':
                             assert not rows, 'Filter harga ekstrem seharusnya kosong'
-                        tab.reload()
-                        expect(tab.locator('#job-status')).to_contain_text('Selesai')
-                        expect(tab.locator('#results-body tr')).to_have_count(min(50, len(rows)))
+                        # Tab stays open: completion and results must appear without reload.
+                        expect(tab.locator('#job-status')).to_contain_text('Selesai', timeout=15000)
+                        expect(tab.locator('#results-body tr')).to_have_count(min(50, len(rows)), timeout=15000)
                         with tab.expect_download() as pending:
                             tab.get_by_role('link', name='Unduh CSV', exact=True).click()
                         assert Path(pending.value.path()).read_bytes() == raw
@@ -185,7 +188,7 @@ def main():
                                                'status': final['status'], 'rows': len(rows),
                                                'columns': 27, 'download_identical': True})
                         print(json.dumps(report['jobs'][-1]), flush=True)
-                    report['checks'].append('both real EXE workers; two-request conflict; refresh; empty filter; CSV/table/download')
+                    report['checks'].append('both real EXE workers; two-request conflict; refresh recovery; no-reload completion; empty filter; CSV/table/download')
                     # Tambahkan konfigurasi worker invalid yang belum ada di env parent.
                     config.write_text(baseline + 'PAGE_DELAY=invalid\n', encoding='utf-8')
                     failed = finish(submit(defaults['settings']['olx']))

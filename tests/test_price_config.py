@@ -50,3 +50,19 @@ class PriceConfigTests(unittest.TestCase):
                 with self.subTest(market=market, raw=raw):
                     with self.assertRaises(ValueError):
                         configured_scraper(market, {'CSV_ALLOW_FALLBACK': raw})
+
+    def test_require_phone_default_and_explicit_flags(self):
+        for market, prefix in [('olx', ''), ('tokopedia', 'TOKOPEDIA_')]:
+            with self.subTest(market=market, raw='missing'):
+                self.assertIs(configured_scraper(market, {}).require_phone, False)
+            for raw, expected in [('0', False), ('1', True)]:
+                with self.subTest(market=market, raw=raw):
+                    scraper = configured_scraper(market, {prefix + 'REQUIRE_PHONE': raw})
+                    self.assertIs(scraper.require_phone, expected)
+
+    def test_invalid_require_phone_environment_rejected(self):
+        for market, prefix in [('olx', ''), ('tokopedia', 'TOKOPEDIA_')]:
+            for raw in ('', 'true', 'false', '2', 'yes'):
+                with self.subTest(market=market, raw=raw):
+                    with self.assertRaises(ValueError):
+                        configured_scraper(market, {prefix + 'REQUIRE_PHONE': raw})

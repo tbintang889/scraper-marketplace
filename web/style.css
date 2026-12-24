@@ -50,6 +50,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #job-status { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 #job-status[data-state="failed"], #job-status[data-state="offline"] { color: #a52a27; }
 #job-status[data-state="succeeded"] { color: #17695f; }
+#loading-indicator { display: block; width: 22px; height: 22px; margin-bottom: 12px; border: 3px solid #dce5e1; border-top-color: #17695f; border-radius: 50%; animation: loading-spin 1s linear infinite; }
+@keyframes loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #loading-indicator { animation: none; } }
 #retry-button { margin-top: 15px; }
 .results-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 26px 25px 20px; }
 .results-heading .eyebrow { font-size: 9px; letter-spacing: 1.2px; margin-bottom: 5px; }

@@ -44,9 +44,14 @@
               <p class="field-error" id="location-error"></p>
             </div>
             <div class="field" id="category-field">
-              <label for="category">Kategori OLX</label>
-              <input id="category" name="category" maxlength="2000" required aria-describedby="category-hint category-error">
-              <p class="hint" id="category-hint">Slug kategori, contoh: motor-bekas_c200.</p>
+              <label for="category">Kategori kendaraan</label>
+              <select id="category" name="category" required aria-describedby="category-hint category-error">
+                <option value="motor-bekas">Motor Bekas</option>
+                <option value="mobil-bekas">Mobil Bekas</option>
+                <option value="mobil-baru">Mobil Baru</option>
+                <option value="motor-baru">Motor Baru (Tokopedia)</option>
+              </select>
+              <p class="hint" id="category-hint">Pilih jenis dan kondisi unit kendaraan. Ganti unit atau kondisi memakai pencarian lain.</p>
               <p class="field-error" id="category-error"></p>
             </div>
             <div class="field-pair">
@@ -59,7 +64,7 @@
               <div class="field">
                 <label for="max_detail_items">Batas detail</label>
                 <input id="max_detail_items" name="max_detail_items" inputmode="numeric" aria-describedby="detail-hint max_detail_items-error" placeholder="Semua">
-                <p class="hint" id="detail-hint">Kosong = semua; 0 = tanpa detail.</p>
+                <p class="hint" id="detail-hint">Kosong = semua; 0 = tanpa detail. Nama/nomor penjual dapat kosong pada listing yang tidak diperiksa; nomor tidak dijamin tersedia.</p>
                 <p class="field-error" id="max_detail_items-error"></p>
               </div>
             </div>
@@ -83,6 +88,12 @@
             </div>
             <p class="hint" id="random-hint">OLX: acak urutan halaman. Tokopedia: acak jumlah ronde scroll.</p>
             <p class="field-error" id="random_pages-error"></p>
+            <div class="check-field">
+              <input type="checkbox" id="require_phone" name="require_phone" aria-describedby="require-phone-hint require-phone-warning">
+              <label for="require_phone">Hanya simpan yang memiliki nomor HP</label>
+            </div>
+            <p class="hint" id="require-phone-hint">Hanya baris dengan minimal satu nomor HP valid yang disimpan dan ditampilkan. Filter berjalan setelah batas detail; batas detail tidak ditambah dan nomor tidak dijamin tersedia.</p>
+            <p class="field-error" id="require-phone-warning" role="status" aria-live="polite" hidden></p>
           </fieldset>
           <p id="form-error" class="field-error" role="alert"></p>
           <button type="submit" id="start-button" class="button primary" disabled>Mulai scraping <span aria-hidden="true">↗</span></button>
@@ -92,6 +103,7 @@
       <div class="output-column">
         <section class="card status-card" aria-labelledby="status-title">
           <div class="section-heading"><span class="step" aria-hidden="true">02</span><h2 id="status-title">Status pekerjaan</h2></div>
+          <span id="loading-indicator" aria-hidden="true" hidden></span>
           <p id="job-status" role="status" aria-live="polite" aria-atomic="true">Menghubungkan ke server lokal…</p>
           <p id="job-detail" class="hint">Hasil baru ditampilkan setelah CSV berhasil disimpan dan diperiksa.</p>
           <button type="button" id="retry-button" class="button secondary" hidden>Coba hubungkan lagi</button>
@@ -117,6 +129,7 @@
         <aside class="notice" aria-label="Batas penggunaan">
           <h2>Perlu diketahui</h2>
           <ul>
+            <li>Dashboard memakai browser default. Scraper membuka Chrome/Edge terpisah dengan profil khusus; ini bukan dua scraper.</li>
             <li>Satu job pada satu waktu. Jangan jalankan CLI atau aplikasi lain dengan profil marketplace yang sama.</li>
             <li>Filter harga bersifat lokal; halaman/scroll membatasi cakupan. Harga listing bisa berupa DP/cicilan, bukan harga tunai.</li>
             <li>Biarkan terminal tetap terbuka. Menutup tab tidak menghentikan scraper. Refresh memulihkan job selama server masih hidup.</li>

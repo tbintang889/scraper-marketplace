@@ -20,6 +20,7 @@ from scraper_core import (
     env_optional_int,
     extract_year,
     extract_phones,
+    filter_vehicle_unit_rows,
     load_env_file,
     parse_args,
 )
@@ -36,10 +37,23 @@ TOKOPEDIA_OUTPUT_CSV = os.environ.get("TOKOPEDIA_OUTPUT_CSV", "sample_tokopedia.
 TOKOPEDIA_MIN_PRICE = env_price("TOKOPEDIA_MIN_PRICE")
 TOKOPEDIA_MAX_PRICE = env_price("TOKOPEDIA_MAX_PRICE")
 CSV_ALLOW_FALLBACK = env_bool("CSV_ALLOW_FALLBACK", True)
+TOKOPEDIA_REQUIRE_PHONE = env_bool("TOKOPEDIA_REQUIRE_PHONE", False)
 TOKOPEDIA_MAX_SCROLLS = env_int("TOKOPEDIA_MAX_SCROLLS", 3)
 TOKOPEDIA_MAX_DETAIL_ITEMS = env_optional_int("TOKOPEDIA_MAX_DETAIL_ITEMS", 10)
 
-SEARCH_BASE = "https://www.tokopedia.com/search?st=product&q="
+TOKOPEDIA_CATEGORY_DEFINITIONS = {
+    "motor-bekas": ("/p/otomotif/sepeda-motor-bekas", "2", "motor", "bekas"),
+    "motor-baru": ("/p/otomotif/sepeda-motor", "1", "motor", "baru"),
+    "mobil-bekas": ("/p/otomotif/mobil-bekas", "2", "mobil", "bekas"),
+    "mobil-baru": ("/p/otomotif/mobil", "1", "mobil", "baru"),
+}
+TOKOPEDIA_CATEGORY = (os.environ.get("TOKOPEDIA_CATEGORY", "motor-bekas").strip() or "motor-bekas")
+if TOKOPEDIA_CATEGORY not in TOKOPEDIA_CATEGORY_DEFINITIONS:
+    raise ValueError("Kategori Tokopedia tidak didukung atau belum terverifikasi")
+CATEGORY_PATH, CATEGORY_CONDITION, VEHICLE_TYPE, CONDITION = (
+    TOKOPEDIA_CATEGORY_DEFINITIONS[TOKOPEDIA_CATEGORY]
+)
+SEARCH_BASE = f"https://www.tokopedia.com{CATEGORY_PATH}"
 
 PRODUCT_HREFS_JS = r"""() => [...document.querySelectorAll('a[href]')]
   .map(a => a.getAttribute('href') || '')
@@ -51,7 +65,10 @@ META_LINE_RE = re.compile(r"(hemat\b|bisa cod|bonus|terjual|gratis ongkir|cashba
 
 
 def build_search_urls(keywords: list[str]) -> list[str]:
-    return [f"{SEARCH_BASE}{quote_plus(k)}" for k in keywords]
+    return [
+        f"{SEARCH_BASE}?st=product&q={quote_plus(k)}&condition={CATEGORY_CONDITION}"
+        for k in keywords
+    ]
 
 
 def _is_meta_line(line: str) -> bool:
@@ -69,12 +86,17 @@ class TokopediaScraper(BaseScraper):
     profile_dir = str(app_paths.data_dir() / "tokopedia_profile")
     email = ""
     password = ""
+    category_path = CATEGORY_PATH
+    category_condition = CATEGORY_CONDITION
+    vehicle_type = VEHICLE_TYPE
+    condition = CONDITION
 
     urls = build_search_urls(TOKOPEDIA_SEARCH_KEYWORDS)
     location = TOKOPEDIA_LOCATION
     output_csv = TOKOPEDIA_OUTPUT_CSV
     min_price = TOKOPEDIA_MIN_PRICE
     max_price = TOKOPEDIA_MAX_PRICE
+    require_phone = TOKOPEDIA_REQUIRE_PHONE
     allow_csv_fallback = CSV_ALLOW_FALLBACK
     csv_columns = CSV_COLUMNS
     detail_fields = DETAIL_FIELDS
@@ -86,6 +108,25 @@ class TokopediaScraper(BaseScraper):
     detail_delay = (2, 4)
     max_detail_items = TOKOPEDIA_MAX_DETAIL_ITEMS
     fcity = ""
+
+    def filter_rows_by_unit(self, rows: list[dict]) -> list[dict]:
+        return filter_vehicle_unit_rows(rows, self.vehicle_type, self.condition)
+
+    def _verify_category_url(self, url: str) -> None:
+        parts = urlsplit(url)
+        query = dict(parse_qsl(parts.query))
+        if (parts.path.rstrip("/") != self.category_path.rstrip("/")
+                or query.get("condition") != self.category_condition):
+            raise RuntimeError(
+                "Kategori/kondisi resmi Tokopedia tidak diterapkan pada halaman; "
+                "hentikan agar tidak mengambil pencarian umum"
+            )
+
+    def open_page(self, page, url: str) -> bool:
+        ok = super().open_page(page, url)
+        if ok:
+            self._verify_category_url(getattr(page, "url", "") or url)
+        return ok
 
     def parse_listing_item(self, item) -> dict:
         href = item.get_attribute("href") or ""
@@ -104,8 +145,12 @@ class TokopediaScraper(BaseScraper):
                 title = line
 
         tail = [line for line in lines if not _is_meta_line(line)]
-        location = tail[-1] if len(tail) >= 2 else ""
-        seller_name = tail[-2] if len(tail) >= 3 else ""
+        if len(tail) >= 3:
+            location, seller_name = tail[-2], tail[-1]
+        elif len(tail) == 2:
+            location, seller_name = self.location, tail[-1]
+        else:
+            location, seller_name = self.location, ""
 
         img = item.locator("img").first
         image_url = img.get_attribute("src") if img.count() > 0 else ""
@@ -188,53 +233,69 @@ class TokopediaScraper(BaseScraper):
         query["fcity"] = self.fcity
         return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
+    @staticmethod
+    def _poll_js(page, script: str, arg=None, attempts: int = 4, delay: float = 1):
+        for attempt in range(attempts):
+            try:
+                result = page.evaluate(script, arg) if arg is not None else page.evaluate(script)
+            except Exception:
+                result = None
+            if result:
+                return result
+            if attempt < attempts - 1:
+                time.sleep(delay)
+        return None
+
     def _apply_location_filter(self, page) -> None:
         """Pakai filter 'Lokasi' resmi Tokopedia; URL hasilnya memuat fcity (id kota)."""
-        try:
-            opened = page.evaluate(r"""() => {
-              const link = document.querySelector("[data-testid='lnkSRPSeeAllLocFilter']");
+        clicked = selected = False
+        for _ in range(4):
+            clicked = bool(self._poll_js(page, r"""() => {
+              const link = document.querySelector("[data-testid='btnCL2ShowAllLokasi']");
               if (!link) return false;
               link.click();
               return true;
-            }""")
-        except Exception:
-            opened = False
-        if not opened:
-            print(f"  Tombol filter lokasi tidak ditemukan; lanjut tanpa filter '{self.location}'")
-            return
-        time.sleep(2)
-        try:
-            selected = page.evaluate(r"""(name) => {
-              const modal = document.querySelector("[data-testid='divFilterLocationModal']");
-              if (!modal) return false;
-              const inp = [...modal.querySelectorAll("input[name='fcity']")]
-                .find(i => (i.value || '').trim().toLowerCase() === name.toLowerCase());
-              if (!inp) return false;
-              inp.click();
-              return true;
-            }""", self.location)
-        except Exception:
-            selected = False
+            }""", attempts=1))
+            if clicked:
+                selected = bool(self._poll_js(page, r"""(name) => {
+                  const modal = document.querySelector("[data-testid='filter-modal']");
+                  if (!modal) return false;
+                  const inp = [...modal.querySelectorAll("input[name='fcity']")]
+                    .find(i => (i.value || '').trim().toLowerCase() === name.toLowerCase());
+                  if (!inp) return false;
+                  inp.click();
+                  return true;
+                }""", self.location, attempts=5))
+                if selected:
+                    break
+            time.sleep(1)
+        if not clicked:
+            raise RuntimeError(
+                "Filter lokasi resmi Tokopedia tidak tersedia; hentikan agar tidak mengambil lokasi lain"
+            )
         if not selected:
-            print(f"  Lokasi '{self.location}' tidak ada di filter resmi Tokopedia; lanjut tanpa filter")
-            try:
-                page.evaluate("() => { const b = document.querySelector(\"[data-testid='imgSRPCloseSeeAllFilter']\"); if (b) b.click(); }")
-            except Exception:
-                pass
-            return
-        time.sleep(1)
-        try:
-            page.evaluate("() => { const b = document.querySelector(\"[data-testid='btnSRPApplySeeAllFilter']\"); if (b) b.click(); }")
-        except Exception as e:
-            print(f"  Gagal klik Terapkan filter lokasi: {e}")
-            return
-        time.sleep(random.uniform(4, 6))
-        fcity = dict(parse_qsl(urlsplit(page.url).query)).get("fcity", "")
-        if fcity:
-            self.fcity = fcity
-            print(f"  Filter lokasi resmi aktif: {self.location} (fcity={fcity})")
-        else:
-            print("  Filter lokasi diterapkan tapi fcity tidak terbaca dari URL")
+            raise RuntimeError(
+                f"Lokasi '{self.location}' tidak ada di filter resmi Tokopedia; hentikan agar tidak mengambil lokasi lain"
+            )
+        submitted = self._poll_js(page, r"""() => {
+          const btn = document.querySelector("[data-testid='filter-submit']");
+          if (!btn) return false;
+          btn.click();
+          return true;
+        }""", attempts=5)
+        if not submitted:
+            raise RuntimeError("Tombol terapkan filter lokasi resmi Tokopedia tidak tersedia; hentikan")
+        fcity = ""
+        for attempt in range(10):
+            fcity = dict(parse_qsl(urlsplit(page.url).query)).get("fcity", "")
+            if fcity:
+                break
+            if attempt < 9:
+                time.sleep(1)
+        if not fcity:
+            raise RuntimeError("Filter lokasi diterapkan tetapi fcity tidak terbaca dari URL; hentikan")
+        self.fcity = fcity
+        print(f"  Filter lokasi resmi aktif: {self.location} (fcity={fcity})")
 
     def _collect_cards(self, page, rows: list, seen_urls: set) -> int:
         hrefs = page.evaluate(PRODUCT_HREFS_JS)
@@ -263,10 +324,11 @@ class TokopediaScraper(BaseScraper):
         if not self.open_page(page, target):
             print("  Halaman tetap terblokir, hentikan URL ini.")
             return
+        dismiss_notification_popup(page)
+        if self.location and not self.fcity:
+            self._apply_location_filter(page)
+            self._verify_category_url(getattr(page, "url", "") or target)
         try:
-            dismiss_notification_popup(page)
-            if self.location and not self.fcity:
-                self._apply_location_filter(page)
             rounds = random.randint(1, self.max_scrolls) if random_pages else self.max_scrolls
             new_count = self._collect_cards(page, rows, seen_urls)
             for _ in range(rounds):

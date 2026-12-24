@@ -3,7 +3,7 @@
 import os
 import re
 import time
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 import app_paths
 
@@ -21,6 +21,7 @@ from scraper_core import (
     env_pair,
     extract_year,
     fetch_seller_contact,
+    filter_vehicle_unit_rows,
     is_location_line,
     is_posted_line,
     launch_chrome_cdp,
@@ -31,10 +32,34 @@ from scraper_core import (
 
 load_env_file()
 
-# Lokasi & kategori OLX (slug ada di URL OLX). Ganti LOCATION untuk area lain.
+# Lokasi & kategori OLX (slug resmi ada di URL OLX). Ganti LOCATION untuk area lain.
 LOCATION = os.environ.get("LOCATION", "surabaya-kota_g4000216")
 CITY_HINT = LOCATION.split("-")[0].upper()
-CATEGORY = os.environ.get("CATEGORY", "motor-bekas_c200")
+CATEGORY_DEFINITIONS = {
+    "motor-bekas": ("motor-bekas_c200", "motor", "bekas"),
+    "mobil-bekas": ("mobil-bekas_c198", "mobil", "bekas"),
+    "mobil-baru": ("mobil-baru_c197", "mobil", "baru"),
+}
+LEGACY_CATEGORY_SLUGS = {
+    slug: code for code, (slug, _, _) in CATEGORY_DEFINITIONS.items()
+}
+
+
+def resolve_category(raw_category: str) -> tuple[str, str, str, str]:
+    raw = (raw_category or "").strip() or "motor-bekas"
+    if raw in CATEGORY_DEFINITIONS:
+        code = raw
+    elif raw in LEGACY_CATEGORY_SLUGS:
+        code = LEGACY_CATEGORY_SLUGS[raw]
+    else:
+        raise ValueError("Kategori OLX tidak didukung atau belum terverifikasi")
+    slug, vehicle_type, condition = CATEGORY_DEFINITIONS[code]
+    return code, slug, vehicle_type, condition
+
+
+CATEGORY_CODE, CATEGORY, VEHICLE_TYPE, CONDITION = resolve_category(
+    os.environ.get("CATEGORY", "motor-bekas")
+)
 SEARCH_BASE = f"https://www.olx.co.id/{LOCATION}/{CATEGORY}"
 URLS = [SEARCH_BASE]
 
@@ -49,6 +74,7 @@ OUTPUT_CSV = os.environ.get("OUTPUT_CSV", "sample_olx.csv")
 MIN_PRICE = env_price("MIN_PRICE")
 MAX_PRICE = env_price("MAX_PRICE")
 CSV_ALLOW_FALLBACK = env_bool("CSV_ALLOW_FALLBACK", True)
+REQUIRE_PHONE = env_bool("REQUIRE_PHONE", False)
 MAX_PAGES = env_int("MAX_PAGES", 3)
 MAX_RETRIES = env_int("MAX_RETRIES", 3)
 PAGE_DELAY = env_pair("PAGE_DELAY", (5, 9))      # jeda acak antar halaman (detik)
@@ -76,11 +102,15 @@ class OlxScraper(BaseScraper):
     profile_dir = str(app_paths.data_dir() / "olx_profile")
     email = OLX_EMAIL
     password = OLX_PASSWORD
+    category_slug = CATEGORY
+    vehicle_type = VEHICLE_TYPE
+    condition = CONDITION
 
     urls = URLS
     output_csv = OUTPUT_CSV
     min_price = MIN_PRICE
     max_price = MAX_PRICE
+    require_phone = REQUIRE_PHONE
     allow_csv_fallback = CSV_ALLOW_FALLBACK
     csv_columns = CSV_COLUMNS
     detail_fields = DETAIL_FIELDS
@@ -94,6 +124,22 @@ class OlxScraper(BaseScraper):
 
     def search_urls(self) -> list[str]:
         return build_search_urls(SEARCH_KEYWORDS)
+
+    def filter_rows_by_unit(self, rows: list[dict]) -> list[dict]:
+        return filter_vehicle_unit_rows(rows, self.vehicle_type, self.condition)
+
+    def _verify_category_url(self, url: str) -> None:
+        segments = [segment for segment in urlsplit(url).path.split("/") if segment]
+        if self.category_slug not in segments:
+            raise RuntimeError(
+                "Kategori resmi OLX tidak diterapkan pada halaman; hentikan agar tidak mengambil pencarian umum"
+            )
+
+    def open_page(self, page, url: str) -> bool:
+        ok = super().open_page(page, url)
+        if ok:
+            self._verify_category_url(getattr(page, "url", "") or url)
+        return ok
 
     def parse_listing_item(self, item) -> dict:
         href = item.get_attribute("href") or ""
@@ -176,10 +222,14 @@ class OlxScraper(BaseScraper):
             app = new Function('return ' + src + ';')();
           } catch (e) { return {}; }
           const itemsEl = (((app || {}).states || {}).items || {}).elements || {};
-          const ad = itemsEl[Object.keys(itemsEl)[0]];
+          const match = String(location.href).match(/-iid-(\d+)/);
+          const activeId = match ? match[1] : '';
+          if (!activeId) return {};
+          const ad = itemsEl[activeId];
           if (!ad) return {};
           const usersEl = (((app || {}).states || {}).users || {}).elements || {};
           const user = usersEl[String(ad.user_id)] || {};
+          const sellerId = String(user.id || ad.user_id || '');
           const params = {};
           for (const p of (ad.parameters || [])) {
             if (p.type === 'multi') params[p.key] = (p.values || []).map(v => v.value_name || v.formatted_value).join(', ');
@@ -197,9 +247,9 @@ class OlxScraper(BaseScraper):
             documents: params['document_availability'] || '',
             ownership_status: params['ownership_status'] || '',
             seller_type: params['m_seller_type'] || '',
-            seller_id: user.id || '',
+            seller_id: sellerId,
             seller_name: user.name || '',
-            seller_profile_url: user.id ? 'https://www.olx.co.id/profile/' + user.id : '',
+            seller_profile_url: sellerId ? 'https://www.olx.co.id/profile/' + sellerId : '',
             seller_phone: '',
             seller_email: '',
             seller_verified: user.verification_status || '',
@@ -210,15 +260,15 @@ class OlxScraper(BaseScraper):
         }""")
 
     def enrich_contact(self, page, detail: dict, phone_by_seller: dict | None = None) -> None:
-        seller_id = str(detail.get("seller_id", ""))
+        seller_id = str(detail.get("seller_id") or "")
         contact = fetch_seller_contact(page, seller_id)
         detail["seller_email"] = contact.get("email", "") or detail.get("seller_email", "")
         detail["seller_about"] = contact.get("about", "") or detail.get("seller_about", "")
         detail["seller_phone"] = detail.get("seller_phone", "") or contact.get("phone", "")
-        known_phone = (phone_by_seller or {}).get(seller_id)
+        known_phone = (phone_by_seller or {}).get(seller_id) if seller_id else None
         if known_phone:
             detail["seller_phone"] = known_phone
-        elif not detail["seller_phone"] and self.email and self.password:
+        elif not detail["seller_phone"]:
             detail["seller_phone"] = reveal_phone(page)
 
     def login(self, page) -> bool:

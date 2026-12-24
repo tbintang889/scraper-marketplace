@@ -30,11 +30,12 @@ Salin `.env.example` menjadi `.env`, lalu sesuaikan:
 | Variabel | Keterangan | Contoh |
 |---|---|---|
 | `LOCATION` | Slug lokasi OLX (area pencarian) | `surabaya-kota_g4000216` |
-| `CATEGORY` | Slug kategori | `motor-bekas_c200` |
+| `CATEGORY` | Kategori unit OLX: `motor-bekas`, `mobil-bekas`, `mobil-baru` (slug resmi lama `motor-bekas_c200`, `mobil-bekas_c198`, `mobil-baru_c197` tetap diterima). `motor-baru` ditolak karena belum tersedia resmi di OLX | `motor-bekas` |
 | `SEARCH_KEYWORDS` | Keyword tambahan, pisahkan koma; dijalankan setelah URL utama | `motor bekas,Motor` |
 | `OUTPUT_CSV` | Nama file hasil | `sample_olx.csv` |
 | `MIN_PRICE` / `MAX_PRICE` | Rupiah utuh nonnegatif; kosong berarti tanpa batas | `5000000` / `15000000` |
 | `CSV_ALLOW_FALLBACK` | `1` mencoba file backup bila simpan CLI gagal; `0` langsung gagal. Dashboard selalu memakai `0` | `1` |
+| `REQUIRE_PHONE` | `1` hanya menyimpan baris dengan minimal satu nomor HP valid di `seller_phone`; `0` menyimpan semua. Filter setelah detail, sebelum simpan; batas detail tidak ditambah | `0` |
 | `MAX_PAGES` | Batas halaman per URL | `3` |
 | `MAX_RETRIES` | Percobaan ulang saat gagal/blokir | `3` |
 | `PAGE_DELAY` | Jeda acak antar halaman (detik, `min,max`) | `5,9` |
@@ -43,7 +44,7 @@ Salin `.env.example` menjadi `.env`, lalu sesuaikan:
 | `MAX_DETAIL_ITEMS` | Batas detail (`none`/`all` = semua; kosong memakai default 10; `0` tanpa detail) | `10` |
 | `OLX_EMAIL` / `OLX_PASSWORD` | Akun OLX agar nomor penjual bisa di-reveal; kosongkan untuk tanpa login | — |
 
-URL utama OLX dibentuk otomatis dari `LOCATION` dan `CATEGORY`: `https://www.olx.co.id/{LOCATION}/{CATEGORY}`. Ganti `LOCATION` untuk pindah area (harus slug OLX yang valid).
+URL utama OLX dibentuk otomatis dari `LOCATION` dan kategori unit terverifikasi: `https://www.olx.co.id/{LOCATION}/{slug}`; keyword memakai `?q=...` di kategori yang sama. Ganti `LOCATION` untuk pindah area (harus slug OLX yang valid). Nilai kategori lain ditolak sebelum browser dijalankan.
 
 Variabel Tokopedia (prefix sendiri, tidak bentrok dengan OLX):
 
@@ -51,12 +52,16 @@ Variabel Tokopedia (prefix sendiri, tidak bentrok dengan OLX):
 |---|---|---|
 | `TOKOPEDIA_SEARCH_KEYWORDS` | Keyword pencarian, pisahkan koma | `motor bekas surabaya,honda vario 125 bekas surabaya` |
 | `TOKOPEDIA_LOCATION` | Nama kota persis seperti opsi filter "Lokasi" resmi Tokopedia (diterapkan otomatis, mis. `Surabaya` → URL `fcity=252`) | `Surabaya` |
+| `TOKOPEDIA_CATEGORY` | Kategori unit: `motor-bekas`, `motor-baru`, `mobil-bekas`, `mobil-baru`; dipetakan ke leaf resmi dan filter kondisi (`condition=1/2`) | `motor-bekas` |
 | `TOKOPEDIA_MAX_SCROLLS` | Jumlah scroll (infinite scroll) per pencarian | `3` |
 | `TOKOPEDIA_MAX_DETAIL_ITEMS` | Batas detail (`none`/`all` = semua; kosong memakai default 10; `0` tanpa detail) | `10` |
 | `TOKOPEDIA_OUTPUT_CSV` | Nama file CSV Tokopedia (kolom sama dengan OLX) | `sample_tokopedia.csv` |
 | `TOKOPEDIA_MIN_PRICE` / `TOKOPEDIA_MAX_PRICE` | Rentang harga lokal Tokopedia, aturan sama seperti OLX | kosong |
+| `TOKOPEDIA_REQUIRE_PHONE` | `1` hanya menyimpan baris dengan nomor HP valid hasil fallback deskripsi/judul; `0` menyimpan semua | `0` |
 
 Harga tidak menerima titik/koma, pecahan, nilai negatif, atau minimum di atas maksimum. Batas inklusif; saat filter aktif, listing tanpa harga dilewati. Filter dilakukan setelah listing semua URL/keyword terkumpul, **sebelum detail dan batas detail**, bukan filter harga resmi marketplace. Harga bisa berupa DP/cicilan, bukan harga tunai; halaman/scroll membatasi cakupan pencarian.
+
+Kategori unit memakai kategori resmi marketplace ditambah validasi listing lokal sebelum detail: judul harus menunjukkan tipe kendaraan dan kondisi yang dipilih, sedangkan layanan/miniatur/sparepart/aksesoris (mis. ban, velg, cover, helm, oli, jasa servis) ditolak. Kata bonus seperti “Vario bekas bonus helm, ban baru” tetap lolos. Validasi ini berbasis judul sehingga bukan jaminan sempurna: listing unit dengan judul tidak lazim bisa tertolak, dan listing yang belum diambil detailnya hanya lolos validasi listing. Jika URL kategori/kondisi gagal diterapkan, scraper berhenti dengan error dan tidak beralih diam-diam ke pencarian umum.
 
 ## Cara Menjalankan
 
@@ -67,11 +72,11 @@ python launcher.py
 ```
 
 1. Buka URL yang dicetak di terminal (browser biasanya terbuka otomatis). Server hanya di `127.0.0.1`, mencoba port 8000 lalu port kosong bila terpakai.
-2. Pilih marketplace, lokasi, keyword dan batas pencarian. OLX memakai slug lokasi/kategori; Tokopedia memakai nama kota dan keyword wajib. Nilai awal berasal dari konfigurasi aman, bukan kredensial.
-3. Di form, batas detail **kosong = semua**, `0` = tanpa detail. Ini berbeda dengan nilai kosong `.env` yang memakai default 10. Opsi acak mengacak urutan halaman OLX atau jumlah ronde scroll Tokopedia.
+2. Pilih marketplace, kategori kendaraan (Motor/Mobil Baru/Bekas), lokasi, keyword dan batas pencarian. OLX memakai slug lokasi dan belum mendukung Motor Baru; Tokopedia memakai nama kota dan keyword wajib. Nilai awal berasal dari konfigurasi aman, bukan kredensial.
+3. Di form, batas detail **kosong = semua**, `0` = tanpa detail. Ini berbeda dengan nilai kosong `.env` yang memakai default 10. Opsi acak mengacak urutan halaman OLX atau jumlah ronde scroll Tokopedia. Centang **Hanya simpan yang memiliki nomor HP** (`require_phone`, default mati) untuk menyimpan dan menampilkan hanya baris dengan minimal satu nomor HP valid; filter berjalan setelah batas detail, tidak menambah batas detail, dan batas detail `0` menghasilkan CSV kosong berheader. Peringatan tampil bila opsi ini dicentang dengan batas detail `0`.
 4. Klik **Mulai scraping**. Chrome/Edge scraper harus tetap terlihat. Dashboard hanya mengubah environment worker untuk job itu; tidak menulis ulang `.env`.
-5. **Simpan dahulu → periksa CSV → tampilkan.** Hanya worker exit 0 dengan CSV valid yang dinyatakan sukses. Hasil kosong tetap sukses dengan header 27 kolom. Job gagal tidak menampilkan hasil job lama sebagai hasil baru.
-6. Tabel menampilkan 50 baris per halaman. **Unduh CSV** mengambil file job asli, bukan ekspor ulang tabel.
+5. **Simpan dahulu → periksa CSV → tampilkan.** Hanya worker exit 0 dengan CSV valid yang dinyatakan sukses. Hasil kosong (termasuk karena filter nomor) tetap sukses dengan header 27 kolom dan unduhan tersedia. Job gagal tidak menampilkan hasil job lama sebagai hasil baru.
+6. Tabel menampilkan 50 baris per halaman. **Unduh CSV** mengambil file job asli yang sama dengan tabel, bukan ekspor ulang tabel.
 
 File dashboard: `outputs/<job_id>/results.csv`. Refresh memulihkan job selama server yang sama masih hidup. Setelah restart tidak ada histori di dashboard, tetapi file output tetap tersedia di disk. Hapus/pindahkan data hanya secara manual bila memang diinginkan.
 
@@ -104,7 +109,10 @@ ZIP/EXE Windows x64 tersedia sebagai **kandidat uji**, tetapi acceptance di komp
 ```powershell
 python -m pip install -r requirements-build.txt
 powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -OutputRoot dist-feedback-20261223
 ```
+
+`-OutputRoot` default `dist`; nilai lain menaruh folder `ScraperKendaraan` dan ZIP di direktori target tersebut tanpa menyentuh distribusi lama. `--distpath` PyInstaller, audit payload, dan ZIP memakai target yang sama. Folder aplikasi atau ZIP yang sudah ada di target menolak build sebelum compile dan tidak dihapus/ditimpa; jalur spasi/non-ASCII didukung.
 
 Toolchain teruji: CPython **3.15.3 x64**, PyInstaller **6.22.3**, hooks-contrib **2026.11**, pandas **3.1.2**, Playwright **1.66.1**. Versi dependency build dipin; interpreter build harus kompatibel (bukan jaminan semua versi Python 3.10+ cocok dengan pin ini). `BUILD-INFO.txt` mencatat versi aktual. Script menjalankan seluruh tes offline sebelum packaging, gagal bila native command gagal, dan memakai hook resmi pandas/Playwright. Browser Chromium tidak dibundel; driver Node/resource Playwright tetap disertakan.
 
@@ -112,16 +120,17 @@ Artefak: `dist/ScraperKendaraan/ScraperKendaraan.exe` dan `dist/ScraperKendaraan
 
 **Rebuild tidak menimpa artefak existing.** Pindahkan/rename folder `dist/ScraperKendaraan` dan ZIP lama terlebih dahulu setelah mengamankan hasil/profil yang mungkin dibuat saat paket dijalankan. Script tidak menghapus data pengguna untuk mempermudah build.
 
-Smoke paket opsional pada mesin developer: `python -m tests.frozen_acceptance` (startup/path/restart) atau `python -m tests.frozen_acceptance --live` (akses nyata OLX/Tokopedia satu halaman/ronde dengan profil baru; jalankan hanya dengan izin). Tes mengekstrak ZIP ke temp terpisah, tidak memakai akun/profil asli. Tes ini **bukan** acceptance tanpa Python, walau PATH EXE dibersihkan dari interpreter developer. Checklist Fase10 tetap harus dijalankan di Sandbox/VM/Windows lain tanpa Python. Folder bukti smoke dapat memuat data penjual; jangan bagikan mentah.
+Smoke paket opsional pada mesin developer: `python -m tests.frozen_acceptance` (default arsip lama `dist/ScraperKendaraan-windows-x64.zip`) atau `python -m tests.frozen_acceptance --archive <path-zip>` untuk arsip tertentu; `--live` mengakses nyata OLX/Tokopedia satu halaman/ronde dengan profil baru dan jalankan hanya dengan izin. Smoke live memverifikasi refresh saat job berjalan lalu menunggu status selesai/tabel di tab yang tetap terbuka tanpa reload tambahan. Tes mengekstrak ZIP ke temp terpisah, tidak memakai akun/profil asli. Tes ini **bukan** acceptance tanpa Python, walau PATH EXE dibersihkan dari interpreter developer. Checklist Fase10 tetap harus dijalankan di Sandbox/VM/Windows lain tanpa Python. Folder bukti smoke dapat memuat data penjual; jangan bagikan mentah.
 
 ## Alur Scraping
 1. Login OLX (opsional tapi disarankan untuk nomor penjual).
 2. Ambil daftar iklan dari URL utama per halaman (`?page=N`), dengan urutan normal/acak sesuai flag.
 3. Jalankan pencarian keyword (`SEARCH_KEYWORDS`) setelah URL utama selesai.
-4. Terapkan filter harga lokal, lalu ambil detail + kontak untuk `MAX_DETAIL_ITEMS` item pertama yang lolos.
-5. Dedupe berdasarkan `url`, lalu simpan CSV 27 kolom (UTF-8-SIG), tanpa deskripsi.
+4. Terapkan filter harga lokal dan validasi unit kendaraan pada judul, lalu ambil detail + kontak untuk `MAX_DETAIL_ITEMS` item pertama yang lolos.
+5. Bila filter nomor aktif (`REQUIRE_PHONE=1` / `TOKOPEDIA_REQUIRE_PHONE=1` / checkbox dashboard), buang baris tanpa nomor HP valid sebelum simpan; batas detail tidak ditambah dan nilai `seller_phone` tidak ditulis ulang.
+6. Dedupe berdasarkan `url`, lalu simpan CSV 27 kolom (UTF-8-SIG), tanpa deskripsi.
 
-Khusus Tokopedia: buka URL search per keyword → terapkan filter "Lokasi" resmi (modal "Lihat selengkapnya", checkbox kota, Terapkan; URL hasil memuat `fcity=<id>`, dipakai ulang untuk keyword berikutnya) → scroll (infinite scroll, bukan `?page=N`) → ambil detail PDP untuk `TOKOPEDIA_MAX_DETAIL_ITEMS` item pertama. Nomor HP diambil sebagai fallback dari nomor yang ditulis penjual di deskripsi/judul dan dinormalisasi ke `+62...`.
+Khusus Tokopedia: buka URL kategori resmi + filter kondisi per keyword → terapkan filter "Lokasi" resmi (modal "Lihat selengkapnya", checkbox kota, Terapkan; URL hasil memuat `fcity=<id>` dan tetap mempertahankan kategori, `q`, serta `condition`; dipakai ulang untuk keyword berikutnya) → scroll (infinite scroll, bukan `?page=N`) → ambil detail PDP untuk `TOKOPEDIA_MAX_DETAIL_ITEMS` item pertama. Nomor HP diambil sebagai fallback dari nomor yang ditulis penjual di deskripsi/judul dan dinormalisasi ke `+62...`.
 
 ## Format Kolom Output (27 kolom yang sama untuk kedua marketplace)
 - **Listing:** `source`, `title`, `price` (Int64), `year`, `location`, `posted_at`, `url`, `image_url`.
@@ -132,12 +141,12 @@ Khusus Tokopedia: buka URL search per keyword → terapkan filter "Lokasi" resmi
 
 ## Catatan & Keterbatasan
 - Scraper menjalankan Chrome asli lalu attach via CDP; `playwright launch()` biasa memicu deteksi bot Akamai (nomor penjual gagal diambil).
-- Nomor penjual tidak selalu tersedia (sebagian seller menyembunyikan nomor / API mengembalikan `null`).
+- Nomor penjual tidak selalu tersedia (sebagian seller menyembunyikan nomor / API mengembalikan `null`). Filter nomor hanya memeriksa hasil dalam batas detail yang dipilih; batas detail `0` atau `N` kecil dapat membuat hasil tersaring nol meskipun listing bernomor ada di luar batas, dan batas tidak diperluas otomatis.
 - **CSV adalah data penjual yang tidak tepercaya.** Impor kolom nomor HP sebagai **teks** di Excel agar `+62...` terjaga dan jangan aktifkan formula dari data penjual. Nilai lain bisa diawali `=`, `+`, `-` atau `@`; penghapusan deskripsi tidak menghilangkan risiko formula CSV. Aplikasi tidak otomatis mengubah/menyanitasi nilai CSV; quoting CSV bukan perlindungan formula spreadsheet.
 - Popup OLX (notifikasi/MoEngage) ditutup otomatis, tapi format kartu iklan bisa berubah sewaktu-waktu.
 - Tokopedia tidak menampilkan nomor HP/email penjual (hanya Chat), jadi nomor diambil sebagai fallback dari nomor yang ditulis penjual di deskripsi/nama produk, dinormalisasi ke format `+62...` (mis. `0899 7895 858` → `+628997895858`); mayoritas item tetap kosong. `seller_email`/`seller_about` selalu kosong. Kolom lain diisi dari PDP: `ownership_status` = Kondisi (Baru/Bekas), `category_id` = kategori (jika ada), `seller_id` = username toko, `seller_profile_url` = halaman toko.
 - Tokopedia memakai infinite scroll, bukan `?page=N`; `&page=2` tidak berfungsi. Filter lokasi resmi memakai parameter `fcity` (mis. `252` = Surabaya) yang diambil otomatis dari modal filter.
-- Sebagian besar hasil pencarian "motor bekas" Tokopedia adalah aksesoris/sparepart, bukan unit kendaraan; pilih keyword spesifik untuk hasil unit.
+- Kategori resmi saja (terutama Tokopedia) masih dapat memuat aksesoris/sparepart; scraper menambahkan validasi unit berbasis judul sebelum detail, tetapi tetap gunakan keyword spesifik dan periksa hasil. OLX belum menyediakan kategori Motor Baru resmi.
 - Jika terjadi error/penyesuaian lanjutan, baca `AGENTS.md` terlebih dahulu.
 
 ## Menambah Marketplace Lain

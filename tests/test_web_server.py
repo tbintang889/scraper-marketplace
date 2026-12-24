@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 def settings(**overrides):
     result = dict(marketplace='olx', keywords='', location='surabaya-kota_g4000216',
-                  category='motor-bekas_c200', max_rounds=1, max_detail_items=0,
-                  min_price=5000000, max_price=15000000, random_pages=False)
+                  category='motor-bekas', max_rounds=1, max_detail_items=0,
+                  min_price=5000000, max_price=15000000, random_pages=False, require_phone=False)
     result.update(overrides)
     return result
 
@@ -40,6 +40,13 @@ class SettingsTests(unittest.TestCase):
                settings(min_price=True), settings(max_price=1.5), settings(max_rounds=False),
                settings(max_rounds=0), settings(max_detail_items=-1),
                settings(random_pages=1), settings(location=' '), settings(category=''),
+               settings(category='motor-bekas_c200'), settings(category='semua'),
+               settings(marketplace='olx', category='motor-baru'),
+               settings(marketplace='tokopedia', category=''),
+               settings(marketplace='tokopedia', category='motor-baru_c199'),
+               settings(require_phone=0), settings(require_phone=1),
+               settings(require_phone='false'), settings(require_phone=None),
+               settings(unknown='x'),
                settings(keywords='a' * 2001), settings(location='city\x00'),
                settings(marketplace='tokopedia', keywords=' , , ')]
         for raw in bad:
@@ -52,9 +59,18 @@ class SettingsTests(unittest.TestCase):
         for market, prefix in [('olx', ''), ('tokopedia', 'TOKOPEDIA_')]:
             with tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / 'results.csv'
-                with patch.dict(os.environ, {'OLX_PASSWORD': 'secret', 'MIN_PRICE': '1'}, clear=True):
-                    env = build_scraper_env(settings(marketplace=market, keywords='vario', min_price=None), output)
+                with patch.dict(os.environ, {
+                    'OLX_PASSWORD': 'secret', 'MIN_PRICE': '1',
+                    'CATEGORY': 'mobil-baru_c197', 'TOKOPEDIA_CATEGORY': 'motor-baru',
+                    'REQUIRE_PHONE': '1', 'TOKOPEDIA_REQUIRE_PHONE': '1',
+                }, clear=True):
+                    env = build_scraper_env(settings(
+                        marketplace=market, keywords='vario', min_price=None,
+                        category='mobil-bekas', require_phone=True,
+                    ), output)
                     self.assertEqual(os.environ['MIN_PRICE'], '1')
+                    self.assertEqual(os.environ['CATEGORY'], 'mobil-baru_c197')
+                    self.assertEqual(os.environ['REQUIRE_PHONE'], '1')
                     self.assertNotIn('CSV_ALLOW_FALLBACK', os.environ)
                 self.assertEqual(env[prefix + 'MIN_PRICE'], '')
                 self.assertEqual(env[prefix + 'MAX_PRICE'], '15000000')
@@ -62,8 +78,51 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(env[prefix + 'OUTPUT_CSV'], str(output))
                 self.assertEqual(env['CSV_ALLOW_FALLBACK'], '0')
                 self.assertEqual(env['OLX_PASSWORD'], 'secret')
+                self.assertEqual(env[prefix + 'CATEGORY'], 'mobil-bekas')
+                self.assertEqual(env[prefix + 'REQUIRE_PHONE'], '1')
                 self.assertEqual(env[prefix + ('MAX_PAGES' if market == 'olx' else 'MAX_SCROLLS')], '1')
                 self.assertEqual(env[prefix + 'SEARCH_KEYWORDS'], 'vario')
+
+    def test_require_phone_payload_defaults_and_validation(self):
+        from web_server import validate_settings
+        payload = settings()
+        del payload['require_phone']
+        result = validate_settings(payload)
+        self.assertIs(result['require_phone'], False)
+        self.assertNotIn('require_phone', payload)
+        self.assertIs(validate_settings(settings(require_phone=True))['require_phone'], True)
+
+    def test_require_phone_worker_env_overrides_parent_flags_for_both_markets(self):
+        from web_server import build_scraper_env
+        for market, prefix in [('olx', ''), ('tokopedia', 'TOKOPEDIA_')]:
+            with self.subTest(market=market), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'results.csv'
+                with patch.dict(os.environ, {
+                    'REQUIRE_PHONE': '1', 'TOKOPEDIA_REQUIRE_PHONE': '1',
+                }, clear=True):
+                    env = build_scraper_env(settings(
+                        marketplace=market, keywords='vario', require_phone=False
+                    ), output)
+                    self.assertEqual(os.environ['REQUIRE_PHONE'], '1')
+                    self.assertEqual(os.environ['TOKOPEDIA_REQUIRE_PHONE'], '1')
+                self.assertEqual(env[prefix + 'REQUIRE_PHONE'], '0')
+
+    def test_dashboard_defaults_include_require_phone_boolean(self):
+        from web_server import dashboard_defaults
+        with patch('scraper_core.load_env_file'), patch.dict(os.environ, {
+            'REQUIRE_PHONE': '1', 'TOKOPEDIA_REQUIRE_PHONE': '0',
+        }, clear=True):
+            defaults = dashboard_defaults()
+        self.assertIs(defaults['olx']['require_phone'], True)
+        self.assertIs(defaults['tokopedia']['require_phone'], False)
+
+    def test_category_validation_accepts_supported_combinations(self):
+        from web_server import validate_settings
+        for code in ('motor-bekas', 'mobil-bekas', 'mobil-baru'):
+            self.assertEqual(validate_settings(settings(category=code))['category'], code)
+        self.assertEqual(validate_settings(settings(
+            marketplace='tokopedia', keywords='vario', category='motor-baru'
+        ))['category'], 'motor-baru')
 
     def test_null_detail_limit_becomes_all(self):
         from web_server import build_scraper_env
@@ -88,10 +147,11 @@ class HttpApiTests(unittest.TestCase):
         self.addCleanup(self.manager.shutdown)
         with patch('app_paths.asset_dir', return_value=self.root), \
                 patch('scraper_core.load_env_file'), patch.dict(os.environ, {
-                    'LOCATION': 'kota-test', 'CATEGORY': 'motor_c200',
+                    'LOCATION': 'kota-test', 'CATEGORY': 'motor-bekas_c200',
                     'SEARCH_KEYWORDS': 'vario', 'MAX_PAGES': '2',
                     'MIN_PRICE': '', 'MAX_PRICE': '15000000',
                     'TOKOPEDIA_LOCATION': 'Surabaya', 'TOKOPEDIA_SEARCH_KEYWORDS': 'motor',
+                    'TOKOPEDIA_CATEGORY': 'mobil-baru',
                     'TOKOPEDIA_MAX_SCROLLS': '3', 'TOKOPEDIA_MAX_DETAIL_ITEMS': 'all',
                     'OLX_EMAIL': 'private@example.com', 'OLX_PASSWORD': 'never-publish',
                     'OUTPUT_CSV': 'private.csv',
@@ -147,6 +207,10 @@ class HttpApiTests(unittest.TestCase):
         for value in self.defaults['settings'].values():
             self.assertEqual(set(value), set(settings()))
         self.assertEqual(self.defaults['settings']['olx']['location'], 'kota-test')
+        self.assertEqual(self.defaults['settings']['olx']['category'], 'motor-bekas')
+        self.assertEqual(self.defaults['settings']['tokopedia']['category'], 'mobil-baru')
+        self.assertIs(self.defaults['settings']['olx']['require_phone'], False)
+        self.assertIs(self.defaults['settings']['tokopedia']['require_phone'], False)
         self.assertEqual(self.defaults['settings']['olx']['max_rounds'], 2)
         self.assertIsNone(self.defaults['settings']['tokopedia']['max_detail_items'])
         self.assertNotIn('never-publish', str(self.defaults))

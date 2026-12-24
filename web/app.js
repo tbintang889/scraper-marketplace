@@ -17,20 +17,45 @@
   let connected = false, submitting = false, loadingRows = false;
 
   async function api(path, options = {}) {
-    const response = await fetch(path, { ...options, signal: AbortSignal.timeout(15000), cache: "no-store" });
-    const body = await response.json();
-    if (!response.ok) {
-      const error = new Error(body.error || "Request tidak dapat diproses.");
-      error.status = response.status;
-      throw error;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      let response, body;
+      try {
+        response = await fetch(path, { ...options, signal: controller.signal, cache: "no-store" });
+        body = await response.json();
+      } catch (error) {
+        error.retryable = !(error instanceof SyntaxError);
+        throw error;
+      }
+      if (!response.ok) {
+        const error = new Error(body?.error || "Request tidak dapat diproses.");
+        error.status = response.status;
+        throw error;
+      }
+      if (/^\/api\/jobs(?:\/current|\/[0-9a-f]{32})?$/.test(path)) {
+        const valid = body && /^[0-9a-f]{32}$/.test(body.id)
+          && ["running", "succeeded", "failed"].includes(body.status)
+          && typeof body.message === "string"
+          && (body.status !== "succeeded" || (Number.isSafeInteger(body.row_count) && body.row_count >= 0));
+        if (!(valid || (path === "/api/jobs/current" && body === null))) {
+          throw new Error("Respons status tidak valid.");
+        }
+      }
+      return body;
+    } finally {
+      clearTimeout(timeout);
     }
-    return body;
   }
 
   function controls() {
     const busy = submitting || job?.status === "running";
     fields.disabled = !connected || busy;
     start.disabled = !connected || busy;
+    start.textContent = connected && submitting ? "Memulai…" : job?.status === "running" && connected ? "Sedang scraping…" : "Mulai scraping";
+    const loading = connected && busy;
+    byId("loading-indicator").hidden = !loading;
+    form.setAttribute("aria-busy", String(loading));
   }
 
   function clearResults(message) {
@@ -60,12 +85,11 @@
     const market = byId("marketplace").value;
     const settings = defaults[market];
     for (const [name, value] of Object.entries(settings)) {
-      if (name === "random_pages") byId(name).checked = value;
+      if (name === "random_pages" || name === "require_phone") byId(name).checked = Boolean(value);
       else byId(name).value = value ?? "";
     }
     const olx = market === "olx";
-    byId("category-field").hidden = !olx;
-    byId("category").required = olx;
+    byId("category").required = true;
     byId("keywords").required = !olx;
     byId("keywords-hint").textContent = olx
       ? "Pisahkan dengan koma. OLX boleh kosong; pencarian kategori tetap dijalankan."
@@ -76,6 +100,17 @@
     byId("rounds-label").textContent = olx ? "Halaman" : "Scroll";
     byId("rounds-hint").textContent = olx ? "Jumlah halaman, minimal 1." : "Jumlah ronde scroll, minimal 1.";
     clearErrors();
+    updatePhoneWarning();
+  }
+
+  function updatePhoneWarning() {
+    const text = byId("max_detail_items").value.trim();
+    const empty = byId("require_phone").checked && text !== "" && Number(text) === 0;
+    const warning = byId("require-phone-warning");
+    warning.hidden = !empty;
+    warning.textContent = empty
+      ? "Batas detail 0 berarti tidak ada nomor HP yang diperiksa, sehingga hasil akan kosong. Batas detail tidak ditambah otomatis."
+      : "";
   }
 
   function clearErrors() {
@@ -96,7 +131,11 @@
       if (value.length > 2000 || value.includes("\0")) errors[name] = "Isi maksimal 2000 karakter tanpa karakter NUL.";
     }
     if (!result.location) errors.location = "Lokasi wajib diisi.";
-    if (result.marketplace === "olx" && !result.category) errors.category = "Kategori OLX wajib diisi.";
+    if (!["motor-bekas", "mobil-bekas", "mobil-baru", "motor-baru"].includes(result.category)) {
+      errors.category = "Kategori kendaraan tidak dikenal.";
+    } else if (result.marketplace === "olx" && result.category === "motor-baru") {
+      errors.category = "Motor baru belum tersedia di OLX.";
+    }
     if (result.marketplace === "tokopedia" && !result.keywords.split(",").some((s) => s.trim())) {
       errors.keywords = "Keyword Tokopedia wajib diisi.";
     }
@@ -113,6 +152,8 @@
       errors.max_price = "Harga maksimum tidak boleh lebih kecil dari minimum.";
     }
     result.random_pages = byId("random_pages").checked;
+    result.require_phone = byId("require_phone").checked;
+    updatePhoneWarning();
     for (const [name, message] of Object.entries(errors)) {
       byId(name).setAttribute("aria-invalid", "true");
       byId(name + "-error").textContent = message;
@@ -198,28 +239,41 @@
     controls();
     if (current?.status === "succeeded") await loadRows(0, expectedRevision);
     if (current?.status === "running") {
-      timer = setTimeout(async () => {
+      let failures = 0;
+      const poll = async () => {
+        if (expectedRevision !== revision) return;
         try {
           const updated = await api(`/api/jobs/${encodeURIComponent(current.id)}`);
           if (expectedRevision === revision) await showJob(updated);
-        } catch { if (expectedRevision === revision) offline(); }
-      }, 2000);
+        } catch (error) {
+          if (expectedRevision !== revision) return;
+          if (error.retryable && ++failures < 3) {
+            status.textContent = "Koneksi terganggu. Memeriksa kembali status scraping…";
+            timer = setTimeout(poll, 2000);
+          } else { offline(); }
+        }
+      };
+      timer = setTimeout(poll, 2000);
     }
   }
 
   async function connect() {
+    const expectedRevision = ++revision;
+    clearTimeout(timer);
     connected = false;
     retry.hidden = true;
     controls();
     try {
       const data = await api("/api/defaults");
+      if (expectedRevision !== revision) return;
       defaults = data.settings;
       token = data.csrf_token;
       applyDefaults();
       const current = await api("/api/jobs/current");
+      if (expectedRevision !== revision) return;
       connected = true;
       await showJob(current);
-    } catch { offline(); }
+    } catch { if (expectedRevision === revision) offline(); }
   }
 
   form.addEventListener("submit", async (event) => {
@@ -254,6 +308,8 @@
     }
   });
   byId("marketplace").addEventListener("change", applyDefaults);
+  byId("require_phone").addEventListener("change", updatePhoneWarning);
+  byId("max_detail_items").addEventListener("input", updatePhoneWarning);
   retry.addEventListener("click", connect);
   previous.addEventListener("click", () => { if (!loadingRows) loadRows(Math.max(0, offset - pageSize)); });
   next.addEventListener("click", () => { if (!loadingRows) loadRows(offset + pageSize); });

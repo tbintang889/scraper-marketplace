@@ -1,11 +1,13 @@
-param([string]$Python = 'python')
+param([string]$Python = 'python', [string]$OutputRoot = 'dist')
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location $PSScriptRoot
 try {
-    $app = Join-Path $PSScriptRoot 'dist\ScraperKendaraan'
-    $zip = Join-Path $PSScriptRoot 'dist\ScraperKendaraan-windows-x64.zip'
+    $outputRootPath = if ([IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $PSScriptRoot $OutputRoot }
+    $outputRootPath = [IO.Path]::GetFullPath($outputRootPath)
+    $app = Join-Path $outputRootPath 'ScraperKendaraan'
+    $zip = Join-Path $outputRootPath 'ScraperKendaraan-windows-x64.zip'
     if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $zip)) {
         throw 'Distribusi sudah ada. Pindahkan/rename artefak lama beserta data pengguna sebelum build ulang; tidak ditimpa otomatis.'
     }
@@ -16,7 +18,7 @@ try {
 
     & $Python -m unittest discover -s tests -v
     if ($LASTEXITCODE -ne 0) { throw 'Tes gagal; packaging dihentikan.' }
-    & $Python -m PyInstaller --clean --noconfirm ScraperKendaraan.spec
+    & $Python -m PyInstaller --clean --noconfirm --distpath $outputRootPath ScraperKendaraan.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller gagal; ZIP tidak dibuat.' }
     if (-not (Test-Path -LiteralPath (Join-Path $app 'ScraperKendaraan.exe'))) { throw 'EXE tidak ditemukan.' }
 

@@ -224,6 +224,109 @@ def filter_rows_by_price(
     ]
 
 
+_MOTOR_MODELS = (
+    "vario", "beat", "scoopy", "genio", "supra", "revo", "jupiter", "mx", "lagenda",
+    "satria", "sonic", "smash", "shogun", "axelo", "address", "nex", "nmax", "aerox",
+    "xmax", "r15", "r25", "crf", "pcx", "adv", "cbr", "tiger", "pulsar", "dominar",
+    "vespa", "primavera", "sprint", "benelli", "motobi", "bebek", "matic",
+)
+_MOBIL_MODELS = (
+    "avanza", "xenia", "ertiga", "innova", "rush", "terios", "raize", "ayla", "sigra",
+    "agya", "calya", "brio", "jazz", "city", "civic", "yaris", "vios", "camry", "corolla",
+    "altis", "fortuner", "hilux", "pajero", "xpander", "livina", "x-trail", "xtrail",
+    "kick", "march", "juke", "carry", "apv", "strada", "triton", "grandmax", "luxio",
+    "traga", "granmax", "bj40", "wuling", "air ev", "binguo", "cloud", "alvez", "confero",
+    "cortez", "formo", "sierra", "creta", "venue", "i10", "i20", "xcent", "kona", "ioniq",
+    "stargazer", "santafe", "tucson", "rio", "picanto", "sonet", "seltos", "carens",
+    "sportage", "carnival", "mazda2", "mazda3", "biante", "mobilio", "brv", "hrv", "hr-v",
+    "crv", "cr-v", "forester", "spin", "orlando", "captiva", "trax", "ranger", "everest",
+    "ecosport", "glory", "suv", "mpv", "sedan", "hatchback", "pickup", "pick up", "minibus",
+    "double cabin",
+)
+_MOTOR_TYPE_RE = re.compile(r"(?<![a-z0-9])(?:motor|sepeda motor|skuter|moped)(?![a-z0-9])", re.I)
+_MOBIL_TYPE_RE = re.compile(r"(?<![a-z0-9])(?:mobil|car|suv|mpv|sedan|hatchback|pickup|pick up|minibus)(?![a-z0-9])", re.I)
+
+
+def _terms_re(terms: tuple[str, ...]) -> re.Pattern:
+    pattern = "|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True))
+    return re.compile(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", re.I)
+
+
+_MOTOR_MODEL_RE = _terms_re(_MOTOR_MODELS)
+_MOBIL_MODEL_RE = _terms_re(_MOBIL_MODELS)
+_NON_UNIT_RE = re.compile(
+    r"(?<![a-z0-9])(?:miniatur|diecast|die-cast|mainan|spare\s*part|onderdil|suku\s*cadang"
+    r"|jasa\s*servis|bengkel|mesin\s*only|only\s*mesin|hanya\s*mesin|mesin\s*saja)(?![a-z0-9])",
+    re.I,
+)
+_LEADING_NOISE_RE = re.compile(
+    r"^(?:(?:dijual|jual|ready|stok|stock|obral|promo|murah|termurah)\b[\s:,-]*)+", re.I
+)
+_ACCESSORY_HEAD_RE = re.compile(
+    r"^(?:ban|velg|rim|pelek|cover|sarung|helm|oli|aki|accu|knalpot|kenalpot|spion|lampu|jok|body"
+    r"|fairing|rem|kampas|cakram|shock|shockbreaker|engsel|blok|ecu|solenoid|socket|headlamp|head"
+    r"|stir|roof\s*box|tangki|fender|bemper|bumper|grill|kaca|wiper|audio|radio|karpet|tali"
+    r"|rantai|gir|gigi|rasio|piston|noken|koil|busi|karburator|klakson|filter|bearing|kaliper|tromol"
+    r"|master|piringan|selang|kabel|v-?belt|seragam|jaket|tas|tenda|parkir|kunci|toolkit"
+    r"|dongkrak|jasa|servis|miniatur|diecast|mainan|breket|bracket|rangka|frame|sasis"
+    r"|kruk|crankshaft|setang|seher)(?![a-z0-9])",
+    re.I,
+)
+_NEW_BARU_ACCESSORY_RE = re.compile(
+    r"(?:bonus|gratis|free|dikasih|dapat|plus|include|termasuk|ban|helm|oli|aki|accu|cat|plat"
+    r"|pajak|surat|stnk|kunci|lampu|knalpot|velg|rem|jok|cover|body|fairing|spion|mesin|tali"
+    r"|rantai|gir|busi|shock)(?![a-z0-9])",
+    re.I,
+)
+
+
+def _has_unit_new_condition(text: str) -> bool:
+    for match in re.finditer(r"(?<![a-z0-9])baru(?![a-z0-9])", text):
+        clause = re.split(r"[;,.]", text[:match.start()])[-1]
+        recent = " ".join(re.findall(r"[a-z0-9-]+", clause)[-4:])
+        if recent and _NEW_BARU_ACCESSORY_RE.search(recent):
+            continue
+        if re.match(r"\s+(?:servis|ganti|beli|turun|cuci|isi|pasang)\b", text[match.end():]):
+            continue
+        return True
+    return False
+
+
+def is_vehicle_unit_title(title: str, vehicle_type: str, condition: str) -> bool:
+    if vehicle_type not in ("motor", "mobil") or condition not in ("baru", "bekas"):
+        raise ValueError("Kategori unit kendaraan tidak dikenal")
+    text = " ".join(str(title or "").lower().split())
+    if not text or _NON_UNIT_RE.search(text):
+        return False
+    if _ACCESSORY_HEAD_RE.match(_LEADING_NOISE_RE.sub("", text).strip()):
+        return False
+    motor_model, mobil_model = bool(_MOTOR_MODEL_RE.search(text)), bool(_MOBIL_MODEL_RE.search(text))
+    if motor_model != mobil_model:
+        detected = "motor" if motor_model else "mobil"
+    else:
+        motor_word, mobil_word = bool(_MOTOR_TYPE_RE.search(text)), bool(_MOBIL_TYPE_RE.search(text))
+        if motor_word == mobil_word:
+            return False
+        detected = "motor" if motor_word else "mobil"
+    if detected != vehicle_type:
+        return False
+    if condition == "baru":
+        return not re.search(r"(?<![a-z0-9])bekas(?![a-z0-9])", text)
+    return not _has_unit_new_condition(text)
+
+
+def filter_vehicle_unit_rows(rows: list[dict], vehicle_type: str, condition: str) -> list[dict]:
+    if vehicle_type not in ("motor", "mobil") or condition not in ("baru", "bekas"):
+        raise ValueError("Kategori unit kendaraan tidak dikenal")
+    return [row for row in rows if is_vehicle_unit_title(row.get("title", ""), vehicle_type, condition)]
+
+
+def filter_rows_by_phone(rows: list[dict], require_phone: bool) -> list[dict]:
+    if not require_phone:
+        return rows
+    return [row for row in rows if extract_phones(row.get("seller_phone") or "")]
+
+
 def extract_year(parts: list[str], title: str) -> str:
     for p in parts:
         cleaned = p.strip()
@@ -414,6 +517,7 @@ class BaseScraper:
 
     min_price: int | None = None
     max_price: int | None = None
+    require_phone = False
     max_pages = 3
     max_retries = 3
     page_delay = (5, 9)      # jeda acak antar halaman (detik)
@@ -438,6 +542,10 @@ class BaseScraper:
     def enrich_contact(self, page, detail: dict, phone_by_seller: dict | None = None) -> None:
         """Hook kontak penjual; default kosong untuk marketplace tanpa kontak publik."""
         return None
+
+    def filter_rows_by_unit(self, rows: list[dict]) -> list[dict]:
+        """Hook validasi unit kendaraan; default tidak menyaring."""
+        return rows
 
     def open_page(self, page, url: str) -> bool:
         """Buka URL dengan retry saat terblokir/gagal; True jika berhasil dimuat."""
@@ -565,9 +673,15 @@ class BaseScraper:
                 before_filter = len(rows)
                 rows = filter_rows_by_price(rows, self.min_price, self.max_price)
                 print(f"\nFilter harga: {before_filter} -> {len(rows)} item")
+                before_unit = len(rows)
+                rows = self.filter_rows_by_unit(rows)
+                print(f"Filter unit kendaraan: {before_unit} -> {len(rows)} item")
 
                 # 3) Ambil detail produk + kontak untuk tiap item unik yang lolos filter
                 self.enrich_rows_with_detail(page, rows)
+                before_phone = len(rows)
+                rows = filter_rows_by_phone(rows, self.require_phone)
+                print(f"Filter nomor HP: {before_phone} -> {len(rows)} item")
             finally:
                 close_chrome_cdp(browser, proc)
 
